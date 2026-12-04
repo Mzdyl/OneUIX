@@ -154,9 +154,9 @@ object Call {
             } ?: 0
         }.getOrDefault(0)
         val slots = when (selectedSims) {
-            0 -> listOf(0)
             1 -> listOf(1)
-            else -> listOf(0, 1)
+            2 -> listOf(0, 1)
+            else -> listOf(0)
         }
         return slots.map { PhoneAccountHandle(component, "CMC_$it", userHandle) }
     }

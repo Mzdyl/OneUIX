@@ -1079,8 +1079,8 @@ const val ACTION_QS_REFRESH = "io.github.soclear.oneuix.action.QS_REFRESH"
     private const val REFRESH_STATUS_FILE = "oneuix_qs_refresh.status"
     private const val MAX_REFRESH_JSON_LEN = 64 * 1024
     private const val MIN_REFRESH_INTERVAL_MS = 2_000L
-
-    private val qstunerUriRegex = Regex("content://com\\.samsung\\.android\\.qstuner\\.fileprovider/[^\\s\"\\\\]+")
+    private const val QSTUNER_FILEPROVIDER_AUTHORITY = "com.samsung.android.qstuner.fileprovider"
+    private const val REGRANT_COOLDOWN_MS = 3_000L
 
     context(xposedModule: XposedModule)
     fun registerQsRefreshReceiver() = afterAttachTry {
@@ -1096,9 +1096,6 @@ const val ACTION_QS_REFRESH = "io.github.soclear.oneuix.action.QS_REFRESH"
 
         fun applyRefresh(json: String) {
             lastRunAtMs.set(android.os.SystemClock.elapsedRealtime())
-            val previousJson = runCatching {
-                android.provider.Settings.Secure.getString(app.contentResolver, KEY_BUTTON_INFO)
-            }.getOrNull()
             var err = ""
             val granted = try {
                 val out = app.contentResolver.call(
@@ -1123,19 +1120,6 @@ const val ACTION_QS_REFRESH = "io.github.soclear.oneuix.action.QS_REFRESH"
                 settingsOk = true
             } catch (t: Throwable) {
                 err += "settings=${t.javaClass.simpleName};"
-            }
-            if (settingsOk && !previousJson.isNullOrEmpty() && previousJson != json) {
-                val newUris = qstunerUriRegex.findAll(json).map { it.value }.toSet()
-                qstunerUriRegex.findAll(previousJson).map { it.value }.toSet()
-                    .filter { it !in newUris }
-                    .forEach { oldUri ->
-                        runCatching {
-                            app.revokeUriPermission(
-                                android.net.Uri.parse(oldUri),
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            )
-                        }
-                    }
             }
             val ts = System.currentTimeMillis()
             if (DIAG) {
@@ -1192,6 +1176,64 @@ const val ACTION_QS_REFRESH = "io.github.soclear.oneuix.action.QS_REFRESH"
                 scheduleDrain()
             }
         }
+        val regrantLock = Any()
+        val lastRegrantAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+        fun ensureQsTunerGrants() {
+            synchronized(regrantLock) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastRegrantAtMs.get() < REGRANT_COOLDOWN_MS) return
+                val savedJson = runCatching {
+                    android.provider.Settings.Secure.getString(app.contentResolver, KEY_BUTTON_INFO)
+                }.getOrNull()
+                if (savedJson.isNullOrEmpty() || savedJson.length > MAX_REFRESH_JSON_LEN) return
+                runCatching {
+                    app.contentResolver.call(
+                        android.net.Uri.parse(QSTUNER_PROVIDER_URI),
+                        "grantUriPermissions()",
+                        null,
+                        android.os.Bundle().apply { putString("button_info_list_json", savedJson) }
+                    )
+                    lastRegrantAtMs.set(android.os.SystemClock.elapsedRealtime())
+                }
+            }
+        }
+
+        val crHooker = io.github.libxposed.api.XposedInterface.Hooker { chain ->
+            val uri = chain.args.firstOrNull() as? android.net.Uri
+            if (uri == null || uri.authority != QSTUNER_FILEPROVIDER_AUTHORITY) {
+                return@Hooker chain.proceed()
+            }
+            try {
+                chain.proceed()
+            } catch (_: SecurityException) {
+                ensureQsTunerGrants()
+                chain.proceed()
+            }
+        }
+
+        runCatching {
+            xposedModule.hook(
+                android.content.ContentResolver::class.java.getDeclaredMethod(
+                    "openAssetFileDescriptor",
+                    android.net.Uri::class.java,
+                    String::class.java,
+                    android.os.CancellationSignal::class.java
+                )
+            ).intercept(crHooker)
+        }
+        runCatching {
+            xposedModule.hook(
+                android.content.ContentResolver::class.java.getDeclaredMethod(
+                    "openTypedAssetFileDescriptor",
+                    android.net.Uri::class.java,
+                    String::class.java,
+                    android.os.Bundle::class.java,
+                    android.os.CancellationSignal::class.java
+                )
+            ).intercept(crHooker)
+        }
+
         app.registerReceiver(
             receiver,
             android.content.IntentFilter(ACTION_QS_REFRESH),

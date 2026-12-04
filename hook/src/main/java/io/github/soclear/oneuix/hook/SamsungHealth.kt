@@ -357,13 +357,18 @@ object SamsungHealth {
         try {
             val responseClass = classLoader.loadClass(KIDS_INIT_STATUS_RESPONSE_CLASS)
             mapOf(
+                "isBlocked" to false,
                 "getIsBlocked" to false,
+                "isCountryMatched" to true,
                 "getIsCountryMatched" to true,
+                "isSupportedCountry" to true,
                 "getIsSupportedCountry" to true
             ).forEach { (methodName, result) ->
-                responseClass.declaredMethods.filter { it.name == methodName }.forEach { method ->
-                    xposedModule.hook(method).intercept { result }
-                }
+                responseClass.declaredMethods
+                    .filter { it.name == methodName && it.parameterCount == 0 && it.returnType == Boolean::class.javaPrimitiveType }
+                    .forEach { method ->
+                        xposedModule.hook(method).intercept { result }
+                    }
             }
         } catch (t: Throwable) {
             xlog(t)
