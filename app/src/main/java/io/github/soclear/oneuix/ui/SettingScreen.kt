@@ -42,7 +42,6 @@ import io.github.soclear.oneuix.ui.category.DetailPaneOther
 import io.github.soclear.oneuix.ui.category.DetailPanePhotoRetouching
 import io.github.soclear.oneuix.ui.category.DetailPaneQuickShare
 import io.github.soclear.oneuix.ui.category.DetailPaneSPen
-import io.github.soclear.oneuix.ui.category.DetailPaneSamsungHealth
 import io.github.soclear.oneuix.ui.category.DetailPaneSettings
 import io.github.soclear.oneuix.ui.category.DetailPaneSmartSuggestions
 import io.github.soclear.oneuix.ui.category.onSmartSuggestionsEvent
@@ -76,7 +75,6 @@ import io.github.soclear.oneuix.ui.category.onOtherEvent
 import io.github.soclear.oneuix.ui.category.onPhotoRetouchingEvent
 import io.github.soclear.oneuix.ui.category.onQuickShareEvent
 import io.github.soclear.oneuix.ui.category.onSPenEvent
-import io.github.soclear.oneuix.ui.category.onSamsungHealthEvent
 import io.github.soclear.oneuix.ui.category.onSettingsEvent
 import io.github.soclear.oneuix.ui.category.onSketchBookEvent
 import io.github.soclear.oneuix.ui.category.onSystemUIEvent

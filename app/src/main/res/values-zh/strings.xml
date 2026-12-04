@@ -443,4 +443,14 @@
     <string name="allowLowBatteryFlashlight_summary">电量低至 1% 时仍可使用，不因低电量自动关闭；保留过热保护</string>
     <string name="fixMyFilesNetworkStorage_title">修复我的文件网络存储跳转</string>
     <string name="fixMyFilesNetworkStorage_summary">适用于国行系统上使用国际版“我的文件”：点击网络存储时不再跳转到应用商店更新页面。让缓存的最新版本与已安装版本保持一致</string>
+    <string name="category_notes">三星笔记</string>
+    <string name="category_photo_retouching">相片编辑器</string>
+    <string name="category_my_files">我的文件</string>
+    <string name="category_sketch_book">涂鸦生图</string>
+    <string name="category_smart_suggestions">智能建议</string>
+    <string name="category_quick_share">快速分享</string>
+    <string name="category_bixby">Bixby</string>
+    <string name="category_watch_manager">三星智能穿戴</string>
+    <string name="category_health">三星健康</string>
+    <string name="category_health_monitor">三星健康监测器</string>
 </resources>

@@ -165,7 +165,7 @@ object Call {
         handle.id.substringAfter("CMC_", "0").toIntOrNull() ?: 0
 
     private fun mockAccount(handle: PhoneAccountHandle): PhoneAccount {
-        val icon = android.graphics.drawable.Icon.createWithResource("com.samsung.android.dialer", android.R.drawable.sym_def_app_icon)
+        val icon = android.graphics.drawable.Icon.createWithResource("android", android.R.drawable.stat_sys_phone_call)
         val bundle = Bundle().apply {
             putBoolean("com.samsung.telecom.extra.NO_CHECK_IF_VIDEO_CAPABLE", true)
             putBoolean("com.samsung.telecom.extra.CAN_COEXIST_ACCOUNT", true)
@@ -574,23 +574,35 @@ object Call {
 
                                         if (!fieldsInitialized) {
                                             val itemClass = callLogViewItem.javaClass
-                                            if (cachedSubBadgeField == null) {
-                                                cachedSubBadgeField = itemClass.declaredFields.firstOrNull { it.name == "j" || it.name == "f28950j" }
+                                            if (cachedSubBadgeField == null || cachedSubBadgeField?.type != String::class.java) {
+                                                cachedSubBadgeField = itemClass.declaredFields.firstOrNull {
+                                                    (it.name == "j" || it.name == "f28950j") && it.type == String::class.java
+                                                }
                                             }
-                                            if (cachedBadgeVisibleField == null || cachedBadgeVisibleField?.name == "R" || cachedBadgeVisibleField?.name == "f28925R") {
-                                                cachedBadgeVisibleField = itemClass.declaredFields.firstOrNull { it.name == "o" || it.name == "f28957o" } ?: cachedBadgeVisibleField
+                                            if (cachedBadgeVisibleField == null || cachedBadgeVisibleField?.name == "R" || cachedBadgeVisibleField?.name == "f28925R" || cachedBadgeVisibleField?.type != java.lang.Boolean.TYPE) {
+                                                cachedBadgeVisibleField = itemClass.declaredFields.firstOrNull {
+                                                    (it.name == "o" || it.name == "f28957o") && it.type == java.lang.Boolean.TYPE
+                                                }
                                             }
-                                            if (cachedCmcTabletField == null) {
-                                                cachedCmcTabletField = itemClass.declaredFields.firstOrNull { it.name == "g0" || it.name == "f28946g0" }
+                                            if (cachedCmcTabletField == null || cachedCmcTabletField?.type != java.lang.Boolean.TYPE) {
+                                                cachedCmcTabletField = itemClass.declaredFields.firstOrNull {
+                                                    (it.name == "g0" || it.name == "f28946g0") && it.type == java.lang.Boolean.TYPE
+                                                }
                                             }
-                                            if (cachedLabeledField == null) {
-                                                cachedLabeledField = itemClass.declaredFields.firstOrNull { it.name == "n" || it.name == "f28956n" }
+                                            if (cachedLabeledField == null || cachedLabeledField?.type != java.lang.Boolean.TYPE) {
+                                                cachedLabeledField = itemClass.declaredFields.firstOrNull {
+                                                    (it.name == "n" || it.name == "f28956n") && it.type == java.lang.Boolean.TYPE
+                                                }
                                             }
-                                            if (cachedExpandedField == null) {
-                                                cachedExpandedField = itemClass.declaredFields.firstOrNull { it.name == "V" || it.name == "f28929V" }
+                                            if (cachedExpandedField == null || cachedExpandedField?.type != java.lang.Boolean.TYPE) {
+                                                cachedExpandedField = itemClass.declaredFields.firstOrNull {
+                                                    (it.name == "V" || it.name == "f28929V") && it.type == java.lang.Boolean.TYPE
+                                                }
                                             }
-                                            if (cachedThirdIconField == null) {
-                                                cachedThirdIconField = itemClass.declaredFields.firstOrNull { (it.name == "B" || it.name == "f28909B") && vClass?.isAssignableFrom(it.type) == true }
+                                            if (cachedThirdIconField == null || vClass?.isAssignableFrom(cachedThirdIconField!!.type) != true) {
+                                                cachedThirdIconField = itemClass.declaredFields.firstOrNull {
+                                                    (it.name == "B" || it.name == "f28909B") && vClass?.isAssignableFrom(it.type) == true
+                                                }
                                             }
                                             if (cachedActionDataField == null) {
                                                 cachedActionDataField = itemClass.declaredFields.firstOrNull {

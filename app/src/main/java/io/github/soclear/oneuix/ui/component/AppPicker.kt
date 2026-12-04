@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.soclear.oneuix.R
+import io.github.soclear.oneuix.util.loadOneUiIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -79,8 +80,14 @@ fun AppPicker(
         if (isWindowFocused) {
             apps = withContext(Dispatchers.IO) {
                 packageManager.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
-                    .filter { it.packageName !in excludedPackages &&
-                        (!launchableOnly || (it.enabled && packageManager.getLaunchIntentForPackage(it.packageName) != null)) }
+                    .filter {
+                        val pkg = it.packageName
+                        val isShortcutProxy = pkg.contains("thanox_shortcut") ||
+                            pkg.startsWith("github.tornaco.android.thanos.shortcut")
+                        pkg !in excludedPackages &&
+                            (!isShortcutProxy || pkg in selectedPackages) &&
+                            (!launchableOnly || (it.enabled && packageManager.getLaunchIntentForPackage(pkg) != null))
+                    }
                     .map { PickerApp(it, it.loadLabel(packageManager).toString()) }
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
             }
@@ -160,7 +167,7 @@ private fun AppPickerIcon(
     val iconSizePx = with(LocalDensity.current) { 40.dp.roundToPx() }
     val icon by produceState<ImageBitmap?>(null, info, packageManager, iconSizePx) {
         value = withContext(Dispatchers.IO) {
-            info.loadIcon(packageManager)
+            packageManager.loadOneUiIcon(info)
                 .toBitmap(width = iconSizePx, height = iconSizePx)
                 .asImageBitmap()
         }

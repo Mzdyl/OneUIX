@@ -16,7 +16,9 @@ import io.github.soclear.oneuix.ui.category.Category
 import io.github.soclear.oneuix.ui.category.CategoryAppInfo
 import io.github.soclear.oneuix.util.NfcController
 import io.github.soclear.oneuix.util.NfcStateManager
+import io.github.soclear.oneuix.util.createPlaceholderCategoryIcon
 import io.github.soclear.oneuix.util.launchActivity
+import io.github.soclear.oneuix.util.loadOneUiIcon
 import io.github.soclear.oneuix.util.putSettings
 import io.github.soclear.oneuix.util.setNavigationBarGestureHint
 import java.io.InputStream
@@ -39,10 +41,7 @@ import kotlinx.serialization.json.encodeToStream
 class SettingViewModel(val application: Application) : ViewModel() {
     val categoryAppInfoList: StateFlow<List<CategoryAppInfo>> = flow {
         val packageManager = application.packageManager
-        val fallbackIcon = application.applicationInfo
-            .loadIcon(packageManager)
-            .toBitmap()
-            .asImageBitmap()
+        val fallbackIcon = application.createPlaceholderCategoryIcon()
         val categoryAppInfoList = Category.entries.filter { it != Category.Other }.map { category ->
             val applicationInfo = try {
                 packageManager.getApplicationInfo(category.packageName, 0)
@@ -51,8 +50,9 @@ class SettingViewModel(val application: Application) : ViewModel() {
             }
             val label = if (category == Category.NFC) application.getString(R.string.nfc_service)
                 else applicationInfo?.loadLabel(packageManager)?.toString()
-                ?: category.packageName
-            val icon = applicationInfo?.loadIcon(packageManager)?.toBitmap()?.asImageBitmap()
+                ?: fallbackCategoryLabel(category)
+            val icon = applicationInfo?.let { packageManager.loadOneUiIcon(it) }
+                ?.toBitmap()?.asImageBitmap()
                 ?: fallbackIcon
             (applicationInfo != null) to CategoryAppInfo(category, label, icon)
         }.partition { it.first }
@@ -160,5 +160,19 @@ class SettingViewModel(val application: Application) : ViewModel() {
     suspend fun restoreFrom(input: InputStream) = withContext(Dispatchers.IO) {
         val restored = decodePreference(input.readBytes().decodeToString())
         dataStore.updateData { restored }
+    }
+
+    private fun fallbackCategoryLabel(category: Category): String = when (category) {
+        Category.Notes -> application.getString(R.string.category_notes)
+        Category.PhotoRetouching -> application.getString(R.string.category_photo_retouching)
+        Category.MyFiles -> application.getString(R.string.category_my_files)
+        Category.SketchBook -> application.getString(R.string.category_sketch_book)
+        Category.SmartSuggestions -> application.getString(R.string.category_smart_suggestions)
+        Category.QuickShare -> application.getString(R.string.category_quick_share)
+        Category.Bixby -> application.getString(R.string.category_bixby)
+        Category.WatchManager -> application.getString(R.string.category_watch_manager)
+        Category.Health -> application.getString(R.string.category_health)
+        Category.HealthMonitor -> application.getString(R.string.category_health_monitor)
+        else -> category.name
     }
 }

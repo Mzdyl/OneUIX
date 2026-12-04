@@ -524,7 +524,7 @@ object StatusBar {
                     .forEach {
                         xposedModule.hook(it).intercept { chain ->
                             val result = chain.proceed()
-                            chain.thisObject.reflect["maxIcons"] = Int.MAX_VALUE
+                            chain.thisObject.reflect["maxIcons"] = max
                             result
                         }
                     }

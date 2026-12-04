@@ -990,14 +990,14 @@ object QS {
     // ------------------------------------------------------------------
     private fun callerIsQsBarTile(): Boolean {
         val st = Throwable().stackTrace
-        for (i in 1 until minOf(st.size, 12)) {
+        for (i in 1 until minOf(st.size, 16)) {
             val name = st[i].className
-            // 精确类名优先；退化为按包前缀判断，避免 Compose 编译产物改名导致漏命中
-            // 只认这三个 bar tile 的类（含其 lambda 类名），
-            // 不要用整个 quicksetting 包前缀，否则会误伤夜间模式的整体变暗遮罩
-            if (name.contains("IconProgressBarWithTileKt")) return true
-            if (name.contains("QuickTileBoxKt")) return true
-            if (name.contains("EmptyMediaPlayerKt")) return true
+            if (!name.startsWith("com.android.systemui.")) continue
+            // 仅判定离 AlphaKt.alpha 最近的第一个 SystemUI 直接调用者，
+            // 避免把嵌套在 bar tile 内部的子按钮/禁用态图标（0.5f）误改回 1.0f
+            return name.contains("IconProgressBarWithTileKt") ||
+                name.contains("QuickTileBoxKt") ||
+                name.contains("EmptyMediaPlayerKt")
         }
         return false
     }
@@ -1080,15 +1080,103 @@ const val ACTION_QS_REFRESH = "io.github.soclear.oneuix.action.QS_REFRESH"
     private const val MAX_REFRESH_JSON_LEN = 64 * 1024
     private const val MIN_REFRESH_INTERVAL_MS = 2_000L
 
+    private val qstunerUriRegex = Regex("content://com\\.samsung\\.android\\.qstuner\\.fileprovider/[^\\s\"\\\\]+")
+
     context(xposedModule: XposedModule)
     fun registerQsRefreshReceiver() = afterAttachTry {
         val app = this
-        // 单线程执行器：原来每条广播都起一条裸线程，广播一密集就把 SystemUI 线程数打满
-        val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "oneuix-qs-refresh").apply { isDaemon = true }
         }
-        // 限速：两次实际处理至少间隔 MIN_REFRESH_INTERVAL_MS，重复广播直接丢弃
-        val lastAccepted = java.util.concurrent.atomic.AtomicLong(0L)
+        // 尾部防抖（latest-wins）：2 秒内连续到达的壁纸刷新不丢弃最后一条最新时间戳 JSON，
+        // 防止旧 PNG 已被删、旧授权已被吊销而 SystemUI 仍指向旧 URI 导致自定义磁贴图标失效
+        val lastRunAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+        val pendingJson = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val scheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun applyRefresh(json: String) {
+            lastRunAtMs.set(android.os.SystemClock.elapsedRealtime())
+            val previousJson = runCatching {
+                android.provider.Settings.Secure.getString(app.contentResolver, KEY_BUTTON_INFO)
+            }.getOrNull()
+            var err = ""
+            val granted = try {
+                val out = app.contentResolver.call(
+                    android.net.Uri.parse(QSTUNER_PROVIDER_URI),
+                    "grantUriPermissions()",
+                    null,
+                    android.os.Bundle().apply { putString("button_info_list_json", json) }
+                )
+                out?.getInt("granted_count", -1) ?: -1
+            } catch (t: Throwable) {
+                err += "call=${t.javaClass.simpleName};"
+                -1
+            }
+            var settingsOk = false
+            try {
+                android.provider.Settings.Secure.putString(
+                    app.contentResolver, KEY_BUTTON_INFO, json
+                )
+                app.contentResolver.notifyChange(
+                    android.provider.Settings.Secure.getUriFor(KEY_BUTTON_INFO), null
+                )
+                settingsOk = true
+            } catch (t: Throwable) {
+                err += "settings=${t.javaClass.simpleName};"
+            }
+            if (settingsOk && !previousJson.isNullOrEmpty() && previousJson != json) {
+                val newUris = qstunerUriRegex.findAll(json).map { it.value }.toSet()
+                qstunerUriRegex.findAll(previousJson).map { it.value }.toSet()
+                    .filter { it !in newUris }
+                    .forEach { oldUri ->
+                        runCatching {
+                            app.revokeUriPermission(
+                                android.net.Uri.parse(oldUri),
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
+                    }
+            }
+            val ts = System.currentTimeMillis()
+            if (DIAG) {
+                diagBoth(
+                    xposedModule,
+                    "QS_REFRESH granted=$granted settings=$settingsOk err=$err"
+                )
+            }
+            runCatching {
+                java.io.File(app.filesDir, REFRESH_STATUS_FILE).writeText(
+                    "granted=$granted at $ts\n" +
+                        "json_len=${json.length}\n" +
+                        "settings=$settingsOk\n" +
+                        "err=$err\n"
+                )
+            }
+        }
+
+        fun scheduleDrain() {
+            if (!scheduled.compareAndSet(false, true)) return
+            val elapsed = android.os.SystemClock.elapsedRealtime() - lastRunAtMs.get()
+            val delayMs = if (lastRunAtMs.get() == 0L || elapsed >= MIN_REFRESH_INTERVAL_MS) {
+                0L
+            } else {
+                MIN_REFRESH_INTERVAL_MS - elapsed
+            }
+            scheduler.schedule({
+                try {
+                    val latest = pendingJson.getAndSet(null)
+                    if (latest != null) {
+                        applyRefresh(latest)
+                    }
+                } finally {
+                    scheduled.set(false)
+                    if (pendingJson.get() != null) {
+                        scheduleDrain()
+                    }
+                }
+            }, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+
         val receiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
                 val json = intent.getStringExtra("json")
@@ -1100,54 +1188,8 @@ const val ACTION_QS_REFRESH = "io.github.soclear.oneuix.action.QS_REFRESH"
                     if (DIAG) diagBoth(xposedModule, "QS_REFRESH json too long, ignore")
                     return
                 }
-                val now = android.os.SystemClock.elapsedRealtime()
-                val previous = lastAccepted.get()
-                if (now - previous < MIN_REFRESH_INTERVAL_MS || !lastAccepted.compareAndSet(previous, now)) {
-                    if (DIAG) diagBoth(xposedModule, "QS_REFRESH throttled, ignore")
-                    return
-                }
-                worker.execute {
-                    var err = ""
-                    val granted = try {
-                        val out = app.contentResolver.call(
-                            android.net.Uri.parse(QSTUNER_PROVIDER_URI),
-                            "grantUriPermissions()",
-                            null,
-                            android.os.Bundle().apply { putString("button_info_list_json", json) }
-                        )
-                        out?.getInt("granted_count", -1) ?: -1
-                    } catch (t: Throwable) {
-                        err += "call=${t.javaClass.simpleName};"
-                        -1
-                    }
-                    var settingsOk = false
-                    try {
-                        android.provider.Settings.Secure.putString(
-                            app.contentResolver, KEY_BUTTON_INFO, json
-                        )
-                        app.contentResolver.notifyChange(
-                            android.provider.Settings.Secure.getUriFor(KEY_BUTTON_INFO), null
-                        )
-                        settingsOk = true
-                    } catch (t: Throwable) {
-                        err += "settings=${t.javaClass.simpleName};"
-                    }
-                    val ts = System.currentTimeMillis()
-                    if (DIAG) {
-                        diagBoth(
-                            xposedModule,
-                            "QS_REFRESH granted=$granted settings=$settingsOk err=$err"
-                        )
-                    }
-                    runCatching {
-                        java.io.File(app.filesDir, REFRESH_STATUS_FILE).writeText(
-                            "granted=$granted at $ts\n" +
-                                "json_len=${json.length}\n" +
-                                "settings=$settingsOk\n" +
-                                "err=$err\n"
-                        )
-                    }
-                }
+                pendingJson.set(json)
+                scheduleDrain()
             }
         }
         app.registerReceiver(
