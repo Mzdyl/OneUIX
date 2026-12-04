@@ -164,7 +164,7 @@ object Android {
 
     // 禁用 ASKS 限制
     context(xposedModule: XposedModule, param: XposedModuleInterface.SystemServerStartingParam)
-    fun disableAsksRestriction() {
+    fun removeAasaInstallRestriction() {
         // Legacy ASKS (One UI 5 / Android 13 及以下)
         runCatching {
             val asksManagerClass = param.classLoader
@@ -204,6 +204,17 @@ object Android {
             asksServiceClass.declaredMethods
                 .filter { it.name == "checkFollowingLegitimateWay" }
                 .forEach { installAsksBooleanHook(it, true) }
+
+            asksServiceClass.declaredMethods
+                .filter { it.name == "verifyToken" }
+                .forEach { method ->
+                    val rt = method.returnType
+                    if (rt != Int::class.javaPrimitiveType && rt != Integer::class.java) {
+                        xlog("ASKS: skip ${method.name} -> $rt")
+                        return@forEach
+                    }
+                    xposedModule.hook(method).intercept { 0 }
+                }
 
             asksServiceClass.declaredMethods
                 .filter { it.name == "checkASKSTarget" }

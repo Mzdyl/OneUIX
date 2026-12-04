@@ -14,10 +14,9 @@ import io.github.soclear.oneuix.hook.systemui.QS
 import io.github.soclear.oneuix.hook.systemui.StatusBarClock
 import io.github.soclear.oneuix.hook.systemui.statusbar.StatusBar
 import io.github.soclear.oneuix.hook.systemui.statusbar.NetWorkSpeed
-import io.github.soclear.oneuix.hook.systemui.powermenu.PowerMenu
+import io.github.soclear.oneuix.hook.systemui.PowerMenu
 import io.github.soclear.oneuix.hook.util.PreferenceProvider
 import io.github.soclear.oneuix.hook.util.diagBoth
-import io.github.soclear.oneuix.hook.util.addAssetPath
 import io.github.soclear.oneuix.hook.systemui.Other as SystemUIOther
 
 class Main : XposedModule() {
@@ -282,6 +281,11 @@ class Main : XposedModule() {
                 }
             }
 
+            Package.MY_FILES -> {
+                if (preference.other.fixMyFilesNetworkStorage) {
+                    MyFiles.fixNetworkStorageUpdateCheck()
+                }
+            }
             Package.NOTES -> {
                 if (preference.other.supportAllNotesFeatures) {
                     Notes.supportAllFeatures()
@@ -399,11 +403,6 @@ class Main : XposedModule() {
                     return@with
                 }
                 diag("SYSTEMUI branch enter (proc=$processName pkg=$packageName first=$isFirstPackage)")
-
-                if (preference.systemUI.qs.enableRealtimeBlur) {
-                    SystemUIOther.enableRealtimeBlur(classLoader)
-                }
-
                 if (preference.android.setBlockableNotificationChannel) {
                     Android.setBlockableNotificationChannel()
                 }
@@ -444,6 +443,10 @@ class Main : XposedModule() {
 
                 if (preference.systemUI.other.hideLockscreenEmergencyButton) {
                     SystemUIOther.hideLockscreenEmergencyButton()
+                }
+
+                if (preference.systemUI.other.deferFaceUnlockUntilSwipe) {
+                    SystemUIOther.deferFaceUnlockUntilSwipe()
                 }
 
                 if (preference.systemUI.statusBar.hideBatteryPercentageSign) {
@@ -612,12 +615,27 @@ class Main : XposedModule() {
                     diag("SYSTEMUI: enableQsRefreshReceiver switch is OFF, receiver not registered")
                 }
 
+                run {
+                    QS.openCalendarAndClockWhenTappingDateAndTime(
+                        openCalendar = preference.systemUI.qs.openCalendarWhenTappingDate,
+                        openClock = preference.systemUI.qs.openClockWhenTappingTime,
+                    )
+                }
+
+                if (preference.systemUI.aod.wallpaperOnly) {
+                    AOD.wallpaperOnly()
+                }
+
                 if (preference.systemUI.aod.hideAODChargingInfo) {
                     AOD.hideAODChargingInfo()
                 }
 
                 if (preference.systemUI.aod.hideAODStatusBar) {
                     AOD.hideAODStatusBar()
+                }
+
+                if (preference.systemUI.aod.removeAODBrightnessLimit) {
+                    AOD.removeAODBrightnessLimit()
                 }
 
                 if (preference.systemUI.aod.aodLockSupportLunar) {
@@ -637,7 +655,6 @@ class Main : XposedModule() {
                     )
                 }
                 if (preference.systemUI.other.customPowerMenu) {
-                    addAssetPath(moduleApplicationInfo.sourceDir)
                     PowerMenu.hookPowerMenuActions(
                         preference.systemUI.other.powerMenuActions,
                     )
@@ -769,10 +786,6 @@ class Main : XposedModule() {
             Android.liftFcmNetworkLimit()
         }
 
-        if (preference.android.disableAsksRestriction) {
-            Android.disableAsksRestriction()
-        }
-
         if (preference.android.fcmFix) {
             Android.fcmFix()
         }
@@ -791,6 +804,9 @@ class Main : XposedModule() {
 
         if (preference.android.disableFlagSecure) {
             DisableFlagSecure.hookSystemServer(classLoader)
+        }
+        if (preference.android.removeAasaInstallRestriction) {
+            Android.removeAasaInstallRestriction()
         }
     }
 }

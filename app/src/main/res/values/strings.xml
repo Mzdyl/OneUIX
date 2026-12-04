@@ -75,6 +75,8 @@
     <string name="quickQsTileCount_default">System default</string>
     <string name="alwaysExpandQsTileChunk_title">Always expand Quick Settings tile chunk</string>
     <string name="alwaysShowTimeDateOnQs_title">Always show time and date in QS panel</string>
+    <string name="openCalendarWhenTappingDate_title">Open Calendar when tapping the date in QS panel</string>
+    <string name="openClockWhenTappingTime_title">Open Clock when tapping the time in QS panel</string>
     <string name="setStatusBarMaxNotificationIcons_title">Modify maximum number of notification icons in status bar</string>
     <string name="setBatteryIconWidthScale_title">Set battery icon width scale</string>
     <string name="setBatteryIconHeightScale_title">Set battery icon height scale</string>
@@ -210,7 +212,11 @@
     <string name="showForcePeakRefreshRatePreference_title">Show \'Force peak refresh rate\' in Developer options</string>
     <string name="showForcePeakRefreshRatePreference_summary">Search for \'Force peak refresh rate\' in Settings</string>
     <string name="disablePinVerifyPer72h_title">Disable PIN verification every 72 hours</string>
+    <string name="aodWallpaperOnly_title">Wallpaper-only AOD</string>
+    <string name="aodWallpaperOnly_summary">Show only the AOD wallpaper without changing the normal lock screen. Enable lock screen wallpaper in AOD settings. For the fingerprint icon, go to Settings → Lock screen and AOD → Screen lock and biometrics → Fingerprints → Show icon when screen is off, and select “Tap to show” or “Never”. Restart System UI to apply.</string>
     <string name="hideAODStatusBar_title">Hide AOD status bar</string>
+    <string name="removeAODBrightnessLimit_title">Remove AOD brightness limit</string>
+    <string name="removeAODBrightnessLimit_summary">Let AOD brightness follow the system brightness. Restart System UI to take effect.</string>
     <string name="hideAODChargingInfo_title">Hide AOD charging information</string>
     <string name="aodLockSupportLunar_title">Show Chinese Lunar calendar on AOD/Lock screen</string>
     <string name="enableChineseHolidayDisplay_title">Show Chinese holidays in Calendar</string>
@@ -264,8 +270,6 @@
     <string name="samsungHealthDataBridgeCopied">Copied</string>
     <string name="samsungHealthDataBridgeCopy">Copy token</string>
     <string name="samsungHealthDataBridgeCopyCmd">Copy read command</string>
-    <string name="disableAsksRestriction_title">Disable ASKS restriction</string>
-    <string name="disableAsksRestriction_summary">Remove ASKS policy restrictions on app installation</string>
     <string name="fcmFix_title">Force FCM wake</string>
     <string name="fcmFix_summary">Force wake FCM service when receiving push notifications</string>
     <string name="hideNavigationBarGestureHint_title">Hide navigation bar gesture hint</string>
@@ -328,8 +332,11 @@
     <string name="disableWritingToolkit_title">Disable Writing Toolkit</string>
     <string name="disableWritingToolkit_summary">Add the selected apps to the module scope and restart them to remove Samsung Writing Toolkit from their text selection menus</string>
     <string name="disableFlagSecure_title">Disable FLAG_SECURE</string>
+    <string name="removeAasaInstallRestriction_title">Remove ASKS / AASA install restrictions</string>
+    <string name="removeAasaInstallRestriction_summary">Bypass Samsung ASKS and AASA policy restrictions on app installation</string>
     <string name="hideScreenshotDetection_title">Hide screenshots from apps</string>
     <string name="hideScreenshotDetection_summary">Add the selected apps to the module scope and restart them. Block screenshot callbacks and recognized screenshot change notifications. Screenshots remain visible in photo pickers; other photo notifications are preserved</string>
+    <string name="openLiveWallpaperChooser_title">Open live wallpaper picker</string>
     <string name="disableFlagSecure_summary">Allow screenshots and screen recording in secure windows</string>
     <string name="chargingLimit_title">Charging limit</string>
     <string name="chargingLimit_summary" formatted="false">Use Samsung battery protection to limit charging to 20–100%. Set to 100% to turn protection off</string>
@@ -416,6 +423,8 @@
     <string name="alignStatusBarContentToTop_summary">Portrait mode only. Keeps the original status bar height and app insets.</string>
     <string name="hideLockscreenEmergencyButton_title">Hide lock screen emergency call button</string>
     <string name="hideLockscreenEmergencyButton_summary">Removes the emergency call shortcut from the unlock screen. This makes emergency dialing less accessible.</string>
+    <string name="deferFaceUnlockUntilSwipe_title">Defer face unlock until swipe</string>
+    <string name="deferFaceUnlockUntilSwipe_summary">Do not start face recognition until the lock screen is swiped</string>
     <string name="modifyDockBottomPadding_title">Modify home screen dock bottom padding</string>
     <string name="modifyDockBottomPadding_summary">Phones in portrait mode: %1$.1f dp. Set to 0 to remove bottom padding. May overlap the gesture area.</string>
     <string name="bypassReminderWearableCnCheck_title">Reminder: bypass wearable CN check</string>
@@ -433,6 +442,6 @@
     <string name="disableLowBatteryDimming_summary">Keep the current brightness at 5% battery or below</string>
     <string name="allowLowBatteryFlashlight_title">Allow flashlight at low battery</string>
     <string name="allowLowBatteryFlashlight_summary">Allow use down to 1% without automatic shutoff due to low battery. Thermal protection is retained</string>
-    <string name="enableRealtimeBlur_title">Real-time panel blur (experimental)</string>
-    <string name="enableRealtimeBlur_summary">Try real-time blur in the notification and Quick Settings panels. Requires ROM graphics support and may increase power use or cause rendering issues. Restart the device after changing this option.</string>
+    <string name="fixMyFilesNetworkStorage_title">Fix My Files network storage redirect</string>
+    <string name="fixMyFilesNetworkStorage_summary">For the international My Files on a China ROM: stop Network storage from jumping to the Galaxy Store update page. Keeps the cached latest version equal to the installed version</string>
 </resources>

@@ -218,4 +218,53 @@ class PreferenceCodecTest {
         assertNull(decodeStoredPreference(" \n\t"))
         assertThrows(SerializationException::class.java) { decodeStoredPreference("{broken") }
     }
+
+    @Test
+    fun `migrates legacy disableAsksRestriction into removeAasaInstallRestriction`() {
+        val decoded = decodePreference(
+            """{"android":{"disableAsksRestriction":true},"systemUI":{"qs":{"enableRealtimeBlur":true}}}"""
+        )
+        assertTrue(decoded.android.removeAasaInstallRestriction)
+    }
+
+    @Test
+    fun `explicit removeAasaInstallRestriction wins over legacy disableAsksRestriction`() {
+        val decoded = decodePreference(
+            """{"android":{"disableAsksRestriction":true,"removeAasaInstallRestriction":false}}"""
+        )
+        assertFalse(decoded.android.removeAasaInstallRestriction)
+    }
+
+    @Test
+    fun `preserves upstream 1_12 fields across encode and decode`() {
+        val encoded = PreferenceJson.encodeToString(
+            Preference.serializer(),
+            Preference(
+                android = Preference.Android(removeAasaInstallRestriction = true),
+                systemUI = Preference.SystemUI(
+                    qs = Preference.SystemUI.QS(
+                        openCalendarWhenTappingDate = true,
+                        openClockWhenTappingTime = true,
+                    ),
+                    aod = Preference.SystemUI.AOD(
+                        wallpaperOnly = true,
+                        removeAODBrightnessLimit = true,
+                    ),
+                    other = Preference.SystemUI.Other(
+                        deferFaceUnlockUntilSwipe = true,
+                    ),
+                ),
+                other = Preference.Other(fixMyFilesNetworkStorage = true),
+            )
+        )
+        assertFalse("disableAsksRestriction" in encoded)
+        val decoded = decodePreference(encoded)
+        assertTrue(decoded.android.removeAasaInstallRestriction)
+        assertTrue(decoded.systemUI.qs.openCalendarWhenTappingDate)
+        assertTrue(decoded.systemUI.qs.openClockWhenTappingTime)
+        assertTrue(decoded.systemUI.aod.wallpaperOnly)
+        assertTrue(decoded.systemUI.aod.removeAODBrightnessLimit)
+        assertTrue(decoded.systemUI.other.deferFaceUnlockUntilSwipe)
+        assertTrue(decoded.other.fixMyFilesNetworkStorage)
+    }
 }

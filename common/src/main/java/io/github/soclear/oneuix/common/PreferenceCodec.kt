@@ -17,8 +17,16 @@ fun decodePreference(string: String): Preference {
     val root = PreferenceJson.parseToJsonElement(string).jsonObject
     return PreferenceJson.decodeFromJsonElement(
         Preference.serializer(),
-        migrateLegacyChoices(migrateLegacyCallFields(migrateLegacyOtherFields(root)))
+        migrateLegacyChoices(migrateLegacyAndroidFields(migrateLegacyCallFields(migrateLegacyOtherFields(root))))
     )
+}
+
+private fun migrateLegacyAndroidFields(root: JsonObject): JsonObject {
+    val android = root["android"] as? JsonObject ?: return root
+    if ("removeAasaInstallRestriction" in android) return root
+    val legacyAsks = android["disableAsksRestriction"] ?: return root
+    val migratedAndroid = JsonObject(android + ("removeAasaInstallRestriction" to legacyAsks))
+    return JsonObject(root + ("android" to migratedAndroid))
 }
 
 private fun migrateLegacyCallFields(root: JsonObject): JsonObject {

@@ -19,6 +19,7 @@ enum class Category(val packageName: String) {
     SmartSuggestions(Package.SMART_SUGGESTIONS),
     Launcher(Package.LAUNCHER),
     Messaging(Package.MESSAGING),
+    MyFiles(Package.MY_FILES),
     NFC(Package.NFC),
     Notes(Package.NOTES),
     PhotoRetouching(Package.PHOTO_RETOUCHING),

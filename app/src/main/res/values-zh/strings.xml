@@ -75,6 +75,8 @@
     <string name="quickQsTileCount_default">系统默认</string>
     <string name="alwaysExpandQsTileChunk_title">总是展开快捷设置磁贴块</string>
     <string name="alwaysShowTimeDateOnQs_title">快捷设置面板总是显示时间日期</string>
+    <string name="openCalendarWhenTappingDate_title">点击快捷设置面板的日期打开日历</string>
+    <string name="openClockWhenTappingTime_title">点击快捷设置面板的时间打开时钟</string>
     <string name="setStatusBarMaxNotificationIcons_title">修改状态栏最大通知图标数量</string>
     <string name="setBatteryIconWidthScale_title">设置电池图标宽度缩放倍数</string>
     <string name="setBatteryIconHeightScale_title">设置电池图标高度缩放倍数</string>
@@ -207,8 +209,12 @@
     <string name="hideRecentsCloseAllButton_title">隐藏最近任务关闭全部按钮</string>
     <string name="showForcePeakRefreshRatePreference_title">开发者选项中显示“强制最高刷新率”</string>
     <string name="showForcePeakRefreshRatePreference_summary">设置中搜索“强制最高刷新率”</string>
-    <string name="disablePinVerifyPer72h_title">禁用每 72 小时验证一次锁屏 PIN 码</string>
-    <string name="hideAODStatusBar_title">隐藏 AOD 状态栏</string>
+    <string name="disablePinVerifyPer72h_title">禁用每 72 小时验证锁屏密码</string>
+    <string name="aodWallpaperOnly_title">息屏提醒仅显示壁纸</string>
+    <string name="aodWallpaperOnly_summary">仅保留息屏壁纸，不影响亮屏锁屏。需在系统息屏提醒设置中开启锁屏壁纸。指纹图标请前往：设置 → 锁定屏幕和息屏提醒 → 屏幕锁定和生物识别 → 指纹 → 屏幕关闭时显示图标，选择“点击来显示”或“从不”。重启系统 UI 后生效。</string>
+    <string name="hideAODStatusBar_title">隐藏息屏提醒的状态栏</string>
+    <string name="removeAODBrightnessLimit_title">移除息屏提醒亮度限制</string>
+    <string name="removeAODBrightnessLimit_summary">息屏提醒亮度跟随系统亮度。重启系统 UI 后生效。</string>
     <string name="hideAODChargingInfo_title">隐藏息屏提醒的充电信息</string>
     <string name="aodLockSupportLunar_title">AOD/锁屏 支持农历显示</string>
     <string name="enableChineseHolidayDisplay_title">日历显示中国节假日</string>
@@ -262,8 +268,6 @@
     <string name="samsungHealthDataBridgeCopy">复制令牌</string>
     <string name="samsungHealthDataBridgeCopyCmd">复制读取命令</string>
     <string name="hideSamsungHealthDiscover_title">隐藏“发现”页面</string>
-    <string name="disableAsksRestriction_title">禁用 ASKS 限制</string>
-    <string name="disableAsksRestriction_summary">移除 ASKS 策略对应用安装的限制</string>
     <string name="fcmFix_title">强制唤醒 FCM</string>
     <string name="fcmFix_summary">接收推送通知时强制唤醒 FCM 服务</string>
     <string name="hideNavigationBarGestureHint_title">隐藏导航栏手势提示条</string>
@@ -330,7 +334,10 @@
     <string name="disableFlagSecure_title">禁用安全标记 (FLAG_SECURE)</string>
     <string name="hideScreenshotDetection_title">对应用隐藏截图行为</string>
     <string name="hideScreenshotDetection_summary">将所选应用加入模块作用域并重启应用后生效。屏蔽截图回调与识别到的截图变更通知；仍可查看截图，普通照片通知保留</string>
+    <string name="openLiveWallpaperChooser_title">打开动态壁纸选择器</string>
     <string name="disableFlagSecure_summary">允许在受保护的应用窗口中截屏和录屏</string>
+    <string name="removeAasaInstallRestriction_title">移除 ASKS / AASA 安装限制</string>
+    <string name="removeAasaInstallRestriction_summary">解除三星 ASKS 与 AASA 策略对应用及系统应用的安装限制</string>
     <string name="chargingLimit_title">充电上限</string>
     <string name="chargingLimit_summary" formatted="false">使用三星电池保护设置 20–100% 的充电上限，设为 100% 时关闭保护</string>
     <string name="chargingLimit_failed">设置充电上限失败，请授予 Root 权限后重试</string>
@@ -415,6 +422,8 @@
     <string name="alignStatusBarContentToTop_summary">仅竖屏生效，保留状态栏原高度和应用顶部避让区域</string>
     <string name="hideLockscreenEmergencyButton_title">隐藏锁屏紧急呼叫按钮</string>
     <string name="hideLockscreenEmergencyButton_summary">移除解锁界面的紧急呼叫快捷入口，会降低紧急拨号的便捷性。</string>
+    <string name="deferFaceUnlockUntilSwipe_title">滑动后再进行人脸解锁</string>
+    <string name="deferFaceUnlockUntilSwipe_summary">在滑动锁屏之前不启动人脸识别</string>
     <string name="modifyDockBottomPadding_title">修改桌面底部栏下边距</string>
     <string name="modifyDockBottomPadding_summary">手机竖屏：%1$.1f dp，设为 0 移除底部留白，可能与手势区域重叠。</string>
     <string name="bypassReminderWearableCnCheck_title">三星生活助手：绕过手表同步的国行包检查</string>
@@ -432,6 +441,6 @@
     <string name="disableLowBatteryDimming_summary">电量不高于 5% 时保持当前屏幕亮度</string>
     <string name="allowLowBatteryFlashlight_title">允许低电量使用手电筒</string>
     <string name="allowLowBatteryFlashlight_summary">电量低至 1% 时仍可使用，不因低电量自动关闭；保留过热保护</string>
-    <string name="enableRealtimeBlur_title">面板实时模糊（实验性）</string>
-    <string name="enableRealtimeBlur_summary">尝试为通知栏和快捷面板开启实时模糊。需要 ROM 底层图形支持，可能增加功耗或出现显示异常。修改后请重启设备。</string>
+    <string name="fixMyFilesNetworkStorage_title">修复我的文件网络存储跳转</string>
+    <string name="fixMyFilesNetworkStorage_summary">适用于国行系统上使用国际版“我的文件”：点击网络存储时不再跳转到应用商店更新页面。让缓存的最新版本与已安装版本保持一致</string>
 </resources>
