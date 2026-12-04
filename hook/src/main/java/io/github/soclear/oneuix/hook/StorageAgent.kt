@@ -216,5 +216,30 @@ object StorageAgent {
         } catch (t: Throwable) {
             xlog(t)
         }
+
+        // Defensive guard: CN One UI 8.5 MediaProvider does not expose content://secmedia/raw_query/cloud
+        try {
+            val crClass = android.content.ContentResolver::class.java
+            crClass.declaredMethods
+                .filter { it.name == "query" && it.parameterTypes.isNotEmpty() && it.parameterTypes[0] == android.net.Uri::class.java }
+                .forEach { method ->
+                    xposedModule.hook(method).intercept { chain ->
+                        val uri = chain.args.firstOrNull() as? android.net.Uri
+                        if (uri != null && uri.toString().startsWith("content://secmedia/raw_query/cloud")) {
+                            try {
+                                chain.proceed()
+                            } catch (_: UnsupportedOperationException) {
+                                val projection = chain.args.getOrNull(1) as? Array<*>
+                                val cols = projection?.filterIsInstance<String>()?.toTypedArray() ?: emptyArray()
+                                android.database.MatrixCursor(cols)
+                            }
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+                }
+        } catch (t: Throwable) {
+            xlog(t)
+        }
     }
 }

@@ -15,7 +15,13 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 
 object ImsService {
+    private const val DIAG = false
     private val peerAddresses = PeerAddressCache()
+
+    context(xposedModule: XposedModule)
+    private fun diag(msg: String) {
+        if (DIAG) xlog(msg)
+    }
     @Volatile private var latestKeepaliveAlarmId: Int? = null
     @Volatile private var resipMiscHandlerRef: WeakReference<Any>? = null
 
@@ -29,6 +35,8 @@ object ImsService {
         mdecDeviceType: Int = 0
     ) {
         if (param.packageName != Package.IMS_SERVICE) return
+        val proc = runCatching { android.app.Application.getProcessName() }.getOrNull()
+        if (proc != null && proc != Package.IMS_SERVICE) return
         val classLoader = param.classLoader
         imsClassLoader = classLoader
 
@@ -487,7 +495,7 @@ object ImsService {
                 val mediaCandidates = mediaHandlerClass.declaredMethods.filter {
                     it.name == "saeCreateChannel" || it.name == "saeUpdateChannel"
                 }
-                xlog("OneUIX: media hook probe -> ResipMediaHandler methods=" +
+                diag("OneUIX: media hook probe -> ResipMediaHandler methods=" +
                     mediaHandlerClass.declaredMethods.count() + ", matched=" + mediaCandidates.size)
                 mediaCandidates.forEach { method ->
                     xposedModule.hook(method).intercept { chain ->
@@ -565,7 +573,7 @@ object ImsService {
                     val method = pdnControllerClass.getDeclaredMethod("getDefaultNetworkBearer")
                     xposedModule.hook(method).intercept { chain ->
                         if (mdecDeviceType == 2 && hasVirtualLanInterface()) {
-                            xlog("OneUIX: getDefaultNetworkBearer -> WIFI (CMC SD over virtual LAN)")
+                            diag("OneUIX: getDefaultNetworkBearer -> WIFI (CMC SD over virtual LAN)")
                             return@intercept 1
                         }
                         chain.proceed()
@@ -593,16 +601,20 @@ object ImsService {
                                         val caps = active?.let { cm.getNetworkCapabilities(it) }
                                         if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true) {
                                             lastRequestAt = System.currentTimeMillis()
-                                            registryClass.getDeclaredMethod("getRegistrationManager").invoke(null)
-                                                ?.reflect?.call("requestTryRegister", 0)
-                                            xlog("OneUIX: wifi connected, requested CMC re-registration")
+                                            val regMgr = try {
+                                                registryClass.getDeclaredMethod("getRegistrationManager").invoke(null)
+                                            } catch (e: java.lang.reflect.InvocationTargetException) {
+                                                if (e.cause is NullPointerException) null else throw e
+                                            }
+                                            regMgr?.reflect?.call("requestTryRegister", 0)
+                                            if (regMgr != null) diag("OneUIX: wifi connected, requested CMC re-registration")
                                         }
                                     }.onFailure { xlog(it) }
                                 }, 8_000L)
                             }
                         }
                         ctx.registerReceiver(receiver, android.content.IntentFilter("android.net.conn.CONNECTIVITY_CHANGE"))
-                        xlog("OneUIX: CMC wifi-reconnect observer installed")
+                        diag("OneUIX: CMC wifi-reconnect observer installed")
                     }
                 }
             }.onFailure { xlog(it) }
@@ -626,16 +638,20 @@ object ImsService {
                             profileName.contains("CMC")
                         } ?: false
                         if (cmcRegistered) {
-                            if (missCount != 0) xlog("OneUIX: CMC registration back")
+                            if (missCount != 0) diag("OneUIX: CMC registration back")
                             missCount = 0
                         } else {
                             missCount++
-                            xlog("OneUIX: CMC registration missing (miss=$missCount)")
+                            diag("OneUIX: CMC registration missing (miss=$missCount)")
                             if (missCount >= 2) {
                                 missCount = 0
-                                registryClass.getDeclaredMethod("getRegistrationManager").invoke(null)
-                                    ?.reflect?.call("requestTryRegister", 0)
-                                xlog("OneUIX: requested CMC re-registration")
+                                val regMgr = try {
+                                    registryClass.getDeclaredMethod("getRegistrationManager").invoke(null)
+                                } catch (e: java.lang.reflect.InvocationTargetException) {
+                                    if (e.cause is NullPointerException) null else throw e
+                                }
+                                regMgr?.reflect?.call("requestTryRegister", 0)
+                                if (regMgr != null) diag("OneUIX: requested CMC re-registration")
                             }
                         }
                     }.onFailure { xlog(it) }

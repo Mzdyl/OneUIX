@@ -102,7 +102,9 @@ object QuickShare {
                         pref?.javaClass?.getMethod("getKey")?.invoke(pref) as? String
                     }.getOrNull()
                     if (key in LABS_PREF_KEYS) {
-                        chain.args[0] = true
+                        val newArgs = chain.args.toTypedArray()
+                        newArgs[0] = true
+                        return@install chain.proceed(newArgs)
                     }
                     chain.proceed()
                 }
@@ -127,7 +129,7 @@ object QuickShare {
                 matcher {
                     paramCount = 0
                     returnType = "boolean"
-                    usingStrings("nearbyShareSupported=", "CapabilitySourceImpl")
+                    usingStrings("nearbyShareSupported=")
                 }
             }.singleOrNull()
 
@@ -135,7 +137,7 @@ object QuickShare {
                 matcher {
                     paramCount = 0
                     returnType = "boolean"
-                    usingStrings("isMoseySupported : ", "CapabilitySourceImpl")
+                    usingStrings("isMoseySupported : ")
                 }
             }.singleOrNull()
 

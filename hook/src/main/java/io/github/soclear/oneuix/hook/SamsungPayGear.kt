@@ -6,12 +6,12 @@ import io.github.soclear.oneuix.common.Package
 import io.github.soclear.oneuix.hook.util.xlog
 
 object SamsungPayGear {
+    private const val DIAG = false
 
     context(xposedModule: XposedModule, param: XposedModuleInterface.PackageReadyParam)
     fun init() {
         if (param.packageName != Package.SAMSUNG_PAY_GEAR) return
-        xlog("OneUIX: SamsungPayGear init")
-
+        if (DIAG) xlog("OneUIX: SamsungPayGear init")
         bypassWearableCnCheck()
     }
 
@@ -23,8 +23,8 @@ object SamsungPayGear {
             )
             val method = spayBaseActivityClass.getDeclaredMethod("checkIsWearableCNInstalled")
             xposedModule.hook(method).intercept {
-                xlog("OneUIX: bypass checkIsWearableCNInstalled")
-                Unit
+                if (DIAG) xlog("OneUIX: bypass checkIsWearableCNInstalled")
+                null
             }
         } catch (t: Throwable) {
             xlog(t)

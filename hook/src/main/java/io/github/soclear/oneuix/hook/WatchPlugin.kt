@@ -10,6 +10,12 @@ import io.github.soclear.oneuix.hook.util.xlog
 import java.util.ArrayList
 
 object WatchPlugin {
+    private const val DIAG = false
+
+    context(xposedModule: XposedModule)
+    private fun diag(msg: String) {
+        if (DIAG) xlog(msg)
+    }
 
     context(xposedModule: XposedModule, param: XposedModuleInterface.PackageReadyParam)
     fun init(pref: Preference.Other) {
@@ -55,9 +61,9 @@ object WatchPlugin {
             requestMethod.isAccessible = true
             xposedModule.hook(requestMethod).intercept {
                 xlog("OneUIX: [WatchPlugin] BLOCKED SettingsCompanion.requestWearOSPluginList()!")
-                Unit
+                null
             }
-            xlog("OneUIX: [WatchPlugin] Hooked SettingsCompanion.requestWearOSPluginList")
+            diag("OneUIX: [WatchPlugin] Hooked SettingsCompanion.requestWearOSPluginList")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook SettingsCompanion.requestWearOSPluginList failed: $t")
         }
@@ -70,9 +76,9 @@ object WatchPlugin {
             val launchMethod = companionClass.getDeclaredMethod("launchDialogActivity", ArrayList::class.java)
             xposedModule.hook(launchMethod).intercept { chain ->
                 xlog("OneUIX: [WatchPlugin] BLOCKED SettingsCompanion.launchDialogActivity(${chain.args.firstOrNull()})")
-                Unit
+                null
             }
-            xlog("OneUIX: [WatchPlugin] Hooked SettingsCompanion.launchDialogActivity")
+            diag("OneUIX: [WatchPlugin] Hooked SettingsCompanion.launchDialogActivity")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook SettingsCompanion.launchDialogActivity failed: $t")
         }
@@ -86,9 +92,9 @@ object WatchPlugin {
             removeBondMethod.isAccessible = true
             xposedModule.hook(removeBondMethod).intercept { chain ->
                 xlog("OneUIX: [WatchPlugin] BLOCKED SettingsDialogActivity.removeBond! Prevented unpair/reset.")
-                Unit
+                null
             }
-            xlog("OneUIX: [WatchPlugin] Hooked SettingsDialogActivity.removeBond")
+            diag("OneUIX: [WatchPlugin] Hooked SettingsDialogActivity.removeBond")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook SettingsDialogActivity.removeBond failed: $t")
         }
@@ -103,9 +109,9 @@ object WatchPlugin {
             xposedModule.hook(showDialogMethod).intercept { chain ->
                 xlog("OneUIX: [WatchPlugin] BLOCKED SettingsDialogActivity.showDialog, finishing activity")
                 (chain.thisObject as? Activity)?.finish()
-                Unit
+                null
             }
-            xlog("OneUIX: [WatchPlugin] Hooked SettingsDialogActivity.showDialog")
+            diag("OneUIX: [WatchPlugin] Hooked SettingsDialogActivity.showDialog")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook SettingsDialogActivity.showDialog failed: $t")
         }
@@ -132,10 +138,10 @@ object WatchPlugin {
             val method = googleReqClass.getDeclaredMethod("isChinaPhoneByGoogleLogic", Context::class.java)
             method.isAccessible = true
             xposedModule.hook(method).intercept {
-                xlog("OneUIX: [WatchPlugin] GoogleRequirementUtils.isChinaPhoneByGoogleLogic() -> false")
+                diag("OneUIX: [WatchPlugin] GoogleRequirementUtils.isChinaPhoneByGoogleLogic() -> false")
                 false
             }
-            xlog("OneUIX: [WatchPlugin] Hooked GoogleRequirementUtils.isChinaPhoneByGoogleLogic")
+            diag("OneUIX: [WatchPlugin] Hooked GoogleRequirementUtils.isChinaPhoneByGoogleLogic")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook GoogleRequirementUtils.isChinaPhoneByGoogleLogic failed: $t")
         }
@@ -149,10 +155,10 @@ object WatchPlugin {
                 val isChinaModelMethod = sharedCommonUtilsClass.getDeclaredMethod("isChinaModel", Context::class.java)
                 isChinaModelMethod.isAccessible = true
                 xposedModule.hook(isChinaModelMethod).intercept {
-                    xlog("OneUIX: [WatchPlugin] SharedCommonUtils.isChinaModel() -> false")
+                    diag("OneUIX: [WatchPlugin] SharedCommonUtils.isChinaModel() -> false")
                     false
                 }
-                xlog("OneUIX: [WatchPlugin] Hooked SharedCommonUtils.isChinaModel")
+                diag("OneUIX: [WatchPlugin] Hooked SharedCommonUtils.isChinaModel")
             } catch (t: Throwable) {
                 xlog("OneUIX: [WatchPlugin] Hook SharedCommonUtils.isChinaModel failed: $t")
             }
@@ -161,10 +167,10 @@ object WatchPlugin {
                 val isChinaRegionMethod = sharedCommonUtilsClass.getDeclaredMethod("isChinaRegion", Context::class.java)
                 isChinaRegionMethod.isAccessible = true
                 xposedModule.hook(isChinaRegionMethod).intercept {
-                    xlog("OneUIX: [WatchPlugin] SharedCommonUtils.isChinaRegion() -> false")
+                    diag("OneUIX: [WatchPlugin] SharedCommonUtils.isChinaRegion() -> false")
                     false
                 }
-                xlog("OneUIX: [WatchPlugin] Hooked SharedCommonUtils.isChinaRegion")
+                diag("OneUIX: [WatchPlugin] Hooked SharedCommonUtils.isChinaRegion")
             } catch (t: Throwable) {
                 xlog("OneUIX: [WatchPlugin] Hook SharedCommonUtils.isChinaRegion failed: $t")
             }
@@ -180,10 +186,10 @@ object WatchPlugin {
             val isChinaWatchMethod = raiseToTalkClass.getDeclaredMethod("isChinaModelWatch")
             isChinaWatchMethod.isAccessible = true
             xposedModule.hook(isChinaWatchMethod).intercept {
-                xlog("OneUIX: [WatchPlugin] RaiseToTalkFeature.isChinaModelWatch() -> false")
+                diag("OneUIX: [WatchPlugin] RaiseToTalkFeature.isChinaModelWatch() -> false")
                 false
             }
-            xlog("OneUIX: [WatchPlugin] Hooked RaiseToTalkFeature.isChinaModelWatch")
+            diag("OneUIX: [WatchPlugin] Hooked RaiseToTalkFeature.isChinaModelWatch")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook RaiseToTalkFeature.isChinaModelWatch failed: $t")
         }
@@ -196,10 +202,10 @@ object WatchPlugin {
             val isChinaWatchMethod = watchfaceUtilsClass.getDeclaredMethod("isChinaModelWatch")
             isChinaWatchMethod.isAccessible = true
             xposedModule.hook(isChinaWatchMethod).intercept {
-                xlog("OneUIX: [WatchPlugin] WatchfaceUtils.isChinaModelWatch() -> false")
+                diag("OneUIX: [WatchPlugin] WatchfaceUtils.isChinaModelWatch() -> false")
                 false
             }
-            xlog("OneUIX: [WatchPlugin] Hooked WatchfaceUtils.isChinaModelWatch")
+            diag("OneUIX: [WatchPlugin] Hooked WatchfaceUtils.isChinaModelWatch")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook WatchfaceUtils.isChinaModelWatch failed: $t")
         }
@@ -212,10 +218,10 @@ object WatchPlugin {
             val isChinaWatchModelMethod = commonUtilsClass.getDeclaredMethod("isChinaWatchModel")
             isChinaWatchModelMethod.isAccessible = true
             xposedModule.hook(isChinaWatchModelMethod).intercept {
-                xlog("OneUIX: [WatchPlugin] CommonUtils.isChinaWatchModel() -> false")
+                diag("OneUIX: [WatchPlugin] CommonUtils.isChinaWatchModel() -> false")
                 false
             }
-            xlog("OneUIX: [WatchPlugin] Hooked CommonUtils.isChinaWatchModel")
+            diag("OneUIX: [WatchPlugin] Hooked CommonUtils.isChinaWatchModel")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook CommonUtils.isChinaWatchModel failed: $t")
         }
@@ -232,10 +238,10 @@ object WatchPlugin {
             )
             isChinaModelWatchMethod.isAccessible = true
             xposedModule.hook(isChinaModelWatchMethod).intercept {
-                xlog("OneUIX: [WatchPlugin] UIUtils.isChinaModelWatch() -> false")
+                diag("OneUIX: [WatchPlugin] UIUtils.isChinaModelWatch() -> false")
                 false
             }
-            xlog("OneUIX: [WatchPlugin] Hooked UIUtils.isChinaModelWatch")
+            diag("OneUIX: [WatchPlugin] Hooked UIUtils.isChinaModelWatch")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook UIUtils.isChinaModelWatch failed: $t")
         }
@@ -252,12 +258,12 @@ object WatchPlugin {
                     val feature = chain.args.firstOrNull()
                     val featureName = (feature as? Enum<*>)?.name ?: feature?.toString() ?: ""
                     if (featureName == "GOOGLE_DIGITAL_ASSISTANT" || featureName == "RAISE_TO_TALK_SUPPORT") {
-                        xlog("OneUIX: [WatchPlugin] SettingsFeatureCheckerKt.isSupport($featureName) -> true")
+                        diag("OneUIX: [WatchPlugin] SettingsFeatureCheckerKt.isSupport($featureName) -> true")
                         return@intercept true
                     }
                     chain.proceed()
                 }
-                xlog("OneUIX: [WatchPlugin] Hooked SettingsFeatureCheckerKt.isSupport")
+                diag("OneUIX: [WatchPlugin] Hooked SettingsFeatureCheckerKt.isSupport")
             }
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook SettingsFeatureCheckerKt.isSupport failed: $t")
@@ -287,12 +293,12 @@ object WatchPlugin {
             xposedModule.hook(getSharedPrefMethod).intercept { chain ->
                 val fileName = chain.args[1] as? String
                 if (fileName == "pref_conditional_complication_view") {
-                    xlog("OneUIX: [WatchPlugin] WatchFaceSharedUtil.getSharedPref(pref_conditional_complication_view) -> true")
+                    diag("OneUIX: [WatchPlugin] WatchFaceSharedUtil.getSharedPref(pref_conditional_complication_view) -> true")
                     return@intercept java.lang.Boolean.TRUE
                 }
                 chain.proceed()
             }
-            xlog("OneUIX: [WatchPlugin] Hooked WatchFaceSharedUtil.getSharedPref")
+            diag("OneUIX: [WatchPlugin] Hooked WatchFaceSharedUtil.getSharedPref")
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook WatchFaceSharedUtil.getSharedPref failed: $t")
         }
@@ -308,7 +314,7 @@ object WatchPlugin {
                 xposedModule.hook(method).intercept {
                     true
                 }
-                xlog("OneUIX: [WatchPlugin] Hooked ComplicationData.isSupportedComplication")
+                diag("OneUIX: [WatchPlugin] Hooked ComplicationData.isSupportedComplication")
             }
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook ComplicationData.isSupportedComplication failed: $t")
@@ -331,7 +337,7 @@ object WatchPlugin {
             if (loadMethod != null) {
                 loadMethod.isAccessible = true
                 xposedModule.hook(loadMethod).intercept { chain ->
-                    xlog("OneUIX: [WatchPlugin] loadHiddenMenuFragment() called -> launching HiddenMenuFragment directly")
+                    diag("OneUIX: [WatchPlugin] loadHiddenMenuFragment() called -> launching HiddenMenuFragment directly")
                     val target = chain.thisObject
                     val contextMethod = target.javaClass.methods.firstOrNull { it.name == "getMContext" || it.name == "getContext" }
                     val context = contextMethod?.invoke(target) as? Context
@@ -345,12 +351,12 @@ object WatchPlugin {
                         }
                         if (startMethod != null) {
                             startMethod.invoke(null, context, hiddenClass)
-                            return@intercept Unit
+                            return@intercept null
                         }
                     }
                     chain.proceed()
                 }
-                xlog("OneUIX: [WatchPlugin] Hooked AboutGalaxyWearableStartFragment.loadHiddenMenuFragment")
+                diag("OneUIX: [WatchPlugin] Hooked AboutGalaxyWearableStartFragment.loadHiddenMenuFragment")
             }
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook AboutGalaxyWearableStartFragment.loadHiddenMenuFragment failed: $t")
@@ -366,7 +372,7 @@ object WatchPlugin {
                 onViewCreatedMethod.isAccessible = true
                 xposedModule.hook(onViewCreatedMethod).intercept { chain ->
                     chain.proceed()
-                    val view = chain.args.firstOrNull() as? View ?: return@intercept Unit
+                    val view = chain.args.firstOrNull() as? View ?: return@intercept null
                     val buttonId = view.resources.getIdentifier("button_watchface", "id", view.context.packageName)
                     if (buttonId != 0) {
                         val button = view.findViewById<View>(buttonId)
@@ -375,12 +381,12 @@ object WatchPlugin {
                             (chain.thisObject as? View.OnClickListener)?.let { listener ->
                                 button.setOnClickListener(listener)
                             }
-                            xlog("OneUIX: [WatchPlugin] ModuleTestHiddenFragment: button_watchface unlocked to View.VISIBLE")
+                            diag("OneUIX: [WatchPlugin] ModuleTestHiddenFragment: button_watchface unlocked to View.VISIBLE")
                         }
                     }
-                    Unit
+                    null
                 }
-                xlog("OneUIX: [WatchPlugin] Hooked ModuleTestHiddenFragment.onViewCreated")
+                diag("OneUIX: [WatchPlugin] Hooked ModuleTestHiddenFragment.onViewCreated")
             }
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook ModuleTestHiddenFragment.onViewCreated failed: $t")

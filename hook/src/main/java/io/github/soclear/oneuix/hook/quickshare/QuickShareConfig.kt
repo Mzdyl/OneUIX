@@ -19,7 +19,7 @@ internal data class QuickShareConfig(
 )
 
 internal object QuickShareConfigCache {
-    const val SCHEMA_VERSION = 2
+    const val SCHEMA_VERSION = 3
     private val json = Json { ignoreUnknownKeys = true }
 
     fun load(file: File, versionCode: Long, discover: () -> QuickShareConfig): QuickShareConfig {

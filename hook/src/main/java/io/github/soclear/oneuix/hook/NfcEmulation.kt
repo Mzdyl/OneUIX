@@ -149,9 +149,12 @@ object NfcEmulation {
                     xposedModule.hook(method).intercept { chain ->
                         val shouldSimulate = nfcPreference()?.enableSimulation ?: false
                         if (shouldSimulate) {
-                            chain.args[0] = 0
+                            val newArgs = chain.args.toTypedArray()
+                            newArgs[0] = 0
+                            chain.proceed(newArgs)
+                        } else {
+                            chain.proceed()
                         }
-                        chain.proceed()
                     }
                 }
             }

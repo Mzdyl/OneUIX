@@ -257,7 +257,7 @@ data class Preference(
         val supportAllGallerySettings: Boolean = true,
         val supportSharedAlbumsInHide: Boolean = false,
         val hideVideoEditorStudio: Boolean = false,
-        val supportGalleryGoogleSync: Boolean = true,
+        val supportGalleryGoogleSync: Boolean = false,
         val supportGalleryCloudSyncToolbar: Boolean = true,
         val enableGalleryPoi: Boolean = true,
         val enableGalleryFullAddress: Boolean = true,
