@@ -690,17 +690,17 @@ object ImsService {
                 }
             }.onFailure { xlog(it) }
 
-            // 8. 主设备锚定 ZeroTier SIP-TLS 信令出口中继（解决异地跨网/5G下三星 SBC 公网源 IP 不一致丢弃 INVITE）
+            // 8. 主设备锚定 ZeroTier SIP-TLS 信令出口中继（端口偏移 +10000 避开主设备 reSIProcate 本地 ANY:8000 冲突）
             if (relayCmcSipViaPd) {
                 if (mdecDeviceType == 1) {
                     CmcSipRelay.startOnPrimaryDevice(
-                        ports = listOf(8000, 5061),
+                        portMap = mapOf(18000 to 8000, 15061 to 5061),
                         allowedManualPeerIp = virtualLanPeerIp,
                         localVlanIpProvider = { getVirtualLanIp() },
                         contextProvider = { currentContext() },
-                        fallbackHostProvider = { port ->
+                        fallbackHostProvider = { upstreamPort ->
                             getCurrentCmcPcscfHostname(classLoader)
-                                ?: if (port == 8000) "pcscf1-c0-cn1.mdc-prd.cn" else "cn-centralsbc.samsungims.com"
+                                ?: if (upstreamPort == 8000) "pcscf1-c0-cn1.mdc-prd.cn" else "cn-centralsbc.samsungims.com"
                         },
                         onPeerConnected = { clientIp ->
                             peerAddresses.remember(null, clientIp)
@@ -708,10 +708,10 @@ object ImsService {
                         log = { msg -> xlog(msg) },
                     )
                 } else if (mdecDeviceType == 2) {
-                    // 进程初始化时异步探测主设备 SIP 中继，预热可达性缓存
+                    // 进程初始化时异步探测主设备 SIP 中继（18000/15061），预热可达性缓存
                     getPeerVirtualLanIp(virtualLanPeerIp)?.let { peerIp ->
-                        CmcSipRelay.probeAsync(peerIp, 8000)
-                        CmcSipRelay.probeAsync(peerIp, 5061)
+                        CmcSipRelay.probeAsync(peerIp, 18000)
+                        CmcSipRelay.probeAsync(peerIp, 15061)
                     }
 
                     // 8.1 在 RegistrationGovernorCmc 更新 P-CSCF IP 列表时将主设备 ZeroTier IP 置顶（保留真实 SBC IP 兜底）
@@ -730,8 +730,9 @@ object ImsService {
                                     if (cmcType == 2) {
                                         val sipPort = (runCatching { profile?.reflect?.call("getSipPort") as? Int }.getOrNull())
                                             ?.takeIf { it > 0 } ?: 8000
+                                        val relayPort = CmcSipRelay.relayPortFor(sipPort)
                                         val peerIp = getPeerVirtualLanIp(virtualLanPeerIp)
-                                        if (peerIp != null && hasVirtualLanInterface() && CmcSipRelay.isPeerRelayReachable(peerIp, sipPort)) {
+                                        if (peerIp != null && hasVirtualLanInterface() && CmcSipRelay.isPeerRelayReachable(peerIp, relayPort)) {
                                             @Suppress("UNCHECKED_CAST")
                                             val origList = (chain.args[0] as? List<String>) ?: emptyList()
                                             val merged = ArrayList<String>(origList.size + 1).apply {
@@ -740,7 +741,7 @@ object ImsService {
                                             }
                                             val newArgs = chain.args.toTypedArray()
                                             newArgs[0] = merged
-                                            xlog("OneUIX: CMC SD P-CSCF prepended PD ZeroTier relay $peerIp:$sipPort")
+                                            xlog("OneUIX: CMC SD P-CSCF prepended PD ZeroTier relay $peerIp:$relayPort")
                                             return@intercept chain.proceed(newArgs)
                                         }
                                     }
@@ -749,7 +750,7 @@ object ImsService {
                             }
                     }.onFailure { xlog(it) }
 
-                    // 8.2 在 ResipRegistrationManager.registerInternal / createUserAgent 中切换至虚拟局域网接口与主设备 IP，并解绑 netId
+                    // 8.2 在 ResipRegistrationManager.registerInternal / createUserAgent 中切换至虚拟局域网接口、主设备 IP 与中继端口，并解绑 netId
                     runCatching {
                         val resipRegClass = classLoader.loadClass("com.sec.internal.ims.core.handler.secims.ResipRegistrationManager")
                         resipRegClass.declaredMethods
@@ -762,28 +763,55 @@ object ImsService {
                                     if (cmcType == 2) {
                                         val sipPort = (runCatching { profile?.reflect?.call("getSipPort") as? Int }.getOrNull())
                                             ?.takeIf { it > 0 } ?: 8000
+                                        val relayPort = CmcSipRelay.relayPortFor(sipPort)
                                         val peerIp = getPeerVirtualLanIp(virtualLanPeerIp)
                                         val vlanIface = getVirtualLanInterfaceName()
                                         val currentPcscf = chain.args.getOrNull(2) as? String
                                         if (peerIp != null && vlanIface != null &&
-                                            (currentPcscf == peerIp || CmcSipRelay.isPeerRelayReachable(peerIp, sipPort))
+                                            (currentPcscf == peerIp || CmcSipRelay.isPeerRelayReachable(peerIp, relayPort))
                                         ) {
                                             isSipRelayingOverVirtualLan = true
                                             val newArgs = chain.args.toTypedArray()
                                             newArgs[1] = vlanIface
                                             newArgs[2] = peerIp
-                                            xlog("OneUIX: ${method.name} routing SamsungCMC_SD via PD relay $peerIp:$sipPort on $vlanIface")
+                                            xlog("OneUIX: ${method.name} routing SamsungCMC_SD via PD relay $peerIp:$relayPort on $vlanIface")
                                             val result = chain.proceed(newArgs)
                                             if (method.name == "createUserAgent" && result != null) {
                                                 runCatching {
                                                     val uaProfile = result.reflect.call("getUaProfile")
                                                     uaProfile?.reflect?.set("netId", 0L)
+                                                    uaProfile?.reflect?.set("pcscfPort", relayPort)
                                                 }.onFailure { xlog(it) }
                                             }
                                             return@intercept result
                                         } else {
                                             isSipRelayingOverVirtualLan = false
                                         }
+                                    }
+                                    chain.proceed()
+                                }
+                            }
+                    }.onFailure { xlog(it) }
+
+                    // 8.3 在 StackIF.register 中确保发往主设备中继 IP 的初注册与续期重注册端口均为偏移端口 (18000/15061)
+                    runCatching {
+                        val stackIfClass = classLoader.loadClass("com.sec.internal.ims.core.handler.secims.StackIF")
+                        stackIfClass.declaredMethods
+                            .filter {
+                                it.name == "register" &&
+                                    it.parameterTypes.size >= 3 &&
+                                    it.parameterTypes[1] == String::class.java &&
+                                    it.parameterTypes[2] == Int::class.javaPrimitiveType
+                            }
+                            .forEach { method ->
+                                xposedModule.hook(method).intercept { chain ->
+                                    val pcscfAddr = chain.args[1] as? String
+                                    val port = chain.args[2] as? Int ?: 0
+                                    val peerIp = getPeerVirtualLanIp(virtualLanPeerIp)
+                                    if (peerIp != null && pcscfAddr == peerIp && port in 1..9999) {
+                                        val newArgs = chain.args.toTypedArray()
+                                        newArgs[2] = CmcSipRelay.relayPortFor(port)
+                                        return@intercept chain.proceed(newArgs)
                                     }
                                     chain.proceed()
                                 }

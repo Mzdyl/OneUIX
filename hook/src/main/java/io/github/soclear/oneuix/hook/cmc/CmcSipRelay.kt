@@ -36,8 +36,11 @@ internal object CmcSipRelay {
         ".3gppnetwork.org",
     )
 
+    fun relayPortFor(sipPort: Int): Int =
+        if (sipPort in 1..9999) sipPort + 10_000 else sipPort
+
     fun startOnPrimaryDevice(
-        ports: List<Int>,
+        portMap: Map<Int, Int> = mapOf(18000 to 8000, 15061 to 5061),
         allowedManualPeerIp: String,
         localVlanIpProvider: () -> String?,
         contextProvider: () -> Context?,
@@ -46,15 +49,15 @@ internal object CmcSipRelay {
         log: (String) -> Unit,
     ) {
         val manualAllowed = PeerAddressValidator.validIpv4(allowedManualPeerIp)
-        for (port in ports) {
-            if (!startedPorts.add(port)) continue
+        for ((listenPort, upstreamPort) in portMap) {
+            if (!startedPorts.add(listenPort)) continue
             executor.execute {
                 runCatching {
                     val server = ServerSocket().apply {
                         reuseAddress = true
-                        bind(InetSocketAddress("0.0.0.0", port))
+                        bind(InetSocketAddress("0.0.0.0", listenPort))
                     }
-                    log("OneUIX: CmcSipRelay listening on 0.0.0.0:$port")
+                    log("OneUIX: CmcSipRelay listening on 0.0.0.0:$listenPort -> upstream:$upstreamPort")
                     while (!server.isClosed) {
                         val client = try {
                             server.accept()
@@ -64,19 +67,19 @@ internal object CmcSipRelay {
                         executor.execute {
                             handleClient(
                                 client = client,
-                                localPort = port,
+                                upstreamPort = upstreamPort,
                                 manualAllowedPeerIp = manualAllowed,
                                 localVlanIp = localVlanIpProvider(),
                                 context = contextProvider(),
-                                fallbackHost = fallbackHostProvider(port),
+                                fallbackHost = fallbackHostProvider(upstreamPort),
                                 onPeerConnected = onPeerConnected,
                                 log = log,
                             )
                         }
                     }
                 }.onFailure { err ->
-                    startedPorts.remove(port)
-                    log("OneUIX: CmcSipRelay failed on port $port: ${err.message}")
+                    startedPorts.remove(listenPort)
+                    log("OneUIX: CmcSipRelay failed on port $listenPort: ${err.message}")
                 }
             }
         }
@@ -84,7 +87,7 @@ internal object CmcSipRelay {
 
     private fun handleClient(
         client: Socket,
-        localPort: Int,
+        upstreamPort: Int,
         manualAllowedPeerIp: String?,
         localVlanIp: String?,
         context: Context?,
@@ -111,7 +114,7 @@ internal object CmcSipRelay {
                 return
             }
 
-            upstream = createUpstreamSocket(context, targetHost, localPort)
+            upstream = createUpstreamSocket(context, targetHost, upstreamPort)
             configureKeepAlive(upstream)
             if (initialBytes.isNotEmpty()) {
                 upstream.getOutputStream().write(initialBytes)
@@ -126,7 +129,7 @@ internal object CmcSipRelay {
             runCatching { t1.get() }
             runCatching { t2.get() }
         } catch (t: Throwable) {
-            log("OneUIX: CmcSipRelay session error ($clientIp:$localPort): ${t.message}")
+            log("OneUIX: CmcSipRelay session error ($clientIp->$upstreamPort): ${t.message}")
         } finally {
             runCatching { client.close() }
             runCatching { upstream?.close() }
