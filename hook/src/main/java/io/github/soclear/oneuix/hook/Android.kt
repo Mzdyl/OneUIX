@@ -281,4 +281,28 @@ object Android {
             hookBroadcast(param.classLoader.loadClass("com.android.server.am.BroadcastController"))
         } catch (_: Throwable) {}
     }
+
+    // 修复 Android 15 / Android 16 QPR0 (BP2A) 在虚拟 deviceId != 0 下检查无权限字符串 AppOp (如 OP_WRITE_SMS) 时的 Set12.contains(null) 空指针崩溃
+    context(xposedModule: XposedModule)
+    fun fixPermissionManagerNullPermissionNpe() {
+        if (android.os.Build.VERSION.SDK_INT < 34) return
+        runCatching {
+            val pmClass = Class.forName("android.permission.PermissionManager")
+            val method = pmClass.getDeclaredMethod(
+                "resolveDeviceIdForPermissionCheck",
+                android.content.Context::class.java,
+                Int::class.javaPrimitiveType,
+                String::class.java
+            )
+            xposedModule.hook(method).intercept { chain ->
+                val deviceId = chain.args[1] as? Int ?: 0
+                val permission = chain.args[2]
+                if (deviceId == 0 || permission == null) {
+                    0
+                } else {
+                    chain.proceed()
+                }
+            }
+        }.onFailure { xlog(it) }
+    }
 }

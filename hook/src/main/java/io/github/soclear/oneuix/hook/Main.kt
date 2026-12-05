@@ -121,7 +121,19 @@ class Main : XposedModule() {
                 }
 
                 if (preference.call.mdecDeviceType != 0) {
-                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType)
+                    Call.setCallAndTextDeviceType(
+                        preference.call.mdecDeviceType,
+                        preference.call.askSimForNonDialpadCmcCalls
+                    )
+                }
+            }
+
+            Package.CONTACTS -> {
+                if (preference.call.mdecDeviceType != 0) {
+                    Call.setCallAndTextDeviceType(
+                        preference.call.mdecDeviceType,
+                        preference.call.askSimForNonDialpadCmcCalls
+                    )
                 }
             }
 
@@ -176,7 +188,7 @@ class Main : XposedModule() {
                 }
 
                 if (preference.call.mdecDeviceType != 0) {
-                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType)
+                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType, preference.call.askSimForNonDialpadCmcCalls)
                 }
             }
 
@@ -235,13 +247,13 @@ class Main : XposedModule() {
 
             Package.PHONE -> {
                 if (preference.call.mdecDeviceType != 0) {
-                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType)
+                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType, preference.call.askSimForNonDialpadCmcCalls)
                 }
             }
 
             Package.IMS_SERVICE if (processName == Package.IMS_SERVICE) -> {
                 if (preference.call.mdecDeviceType != 0) {
-                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType)
+                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType, preference.call.askSimForNonDialpadCmcCalls)
                 }
                 if (preference.call.enableVirtualLanP2p ||
                     preference.call.useChinaCmcServer ||
@@ -251,6 +263,7 @@ class Main : XposedModule() {
                     ImsService.handleHooks(
                         enableVirtualLanP2p = preference.call.enableVirtualLanP2p,
                         virtualLanPeerIp = preference.call.virtualLanPeerIp,
+                        relayCmcSipViaPd = preference.call.relayCmcSipViaPd,
                         useChinaCmcServer = preference.call.useChinaCmcServer,
                         bypassSameWifiRestriction = preference.call.bypassSameWifiRestriction,
                         unlockMobileNetwork = preference.call.unlockCmcMobileNetwork,
@@ -261,7 +274,7 @@ class Main : XposedModule() {
 
             Package.TELECOM -> {
                 if (preference.call.mdecDeviceType != 0) {
-                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType)
+                    Call.setCallAndTextDeviceType(preference.call.mdecDeviceType, preference.call.askSimForNonDialpadCmcCalls)
                 }
             }
 
@@ -396,7 +409,11 @@ class Main : XposedModule() {
 
             Package.SPP -> {
                 SamsungPushService.handleHooks(
-                    useChinaCmcServer = preference.call.useChinaCmcServer
+                    useChinaCmcServer = preference.call.useChinaCmcServer,
+                    optimizeCmcPush = preference.call.unlockCmcMobileNetwork ||
+                        preference.call.enableVirtualLanP2p ||
+                        preference.call.mdecDeviceType != 0 ||
+                        preference.call.useChinaCmcServer
                 )
             }
 
@@ -799,7 +816,14 @@ class Main : XposedModule() {
         }
 
         if (preference.call.mdecDeviceType != 0) {
-            Call.setCallAndTextDeviceType(preference.call.mdecDeviceType)
+            Call.setCallAndTextDeviceType(preference.call.mdecDeviceType, preference.call.askSimForNonDialpadCmcCalls)
+        }
+
+        if (preference.call.mdecDeviceType != 0 ||
+            preference.call.supportCallAndTextOnOtherDevices ||
+            preference.call.unlockCmcMobileNetwork
+        ) {
+            Android.fixPermissionManagerNullPermissionNpe()
         }
 
         if (preference.android.disableLowBatteryDimming) {

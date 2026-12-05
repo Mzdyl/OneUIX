@@ -6,8 +6,13 @@ import io.github.soclear.oneuix.common.Package
 import io.github.soclear.oneuix.hook.util.xlog
 
 object SamsungPushService {
+    private const val MAX_CELLULAR_PING_MINUTES = 5
+
     context(xposedModule: XposedModule, param: XposedModuleInterface.PackageReadyParam)
-    fun handleHooks(useChinaCmcServer: Boolean = false) {
+    fun handleHooks(
+        useChinaCmcServer: Boolean = false,
+        optimizeCmcPush: Boolean = false
+    ) {
         if (param.packageName != Package.SPP) return
         val classLoader = param.classLoader
 
@@ -40,17 +45,42 @@ object SamsungPushService {
                 }
             }.onFailure { xlog(it) }
 
-            runCatching {
-                val sysPropClass = classLoader.loadClass("android.os.SystemProperties")
-                sysPropClass.declaredMethods.filter { it.name == "get" }.forEach { method ->
-                    xposedModule.hook(method).intercept { chain ->
-                        val key = chain.args.firstOrNull() as? String
-                        when (key) {
-                            "ro.csc.countryiso_code" -> "CN"
-                            else -> chain.proceed()
+            for (propClassName in listOf("android.os.SystemProperties", "android.os.SemSystemProperties")) {
+                runCatching {
+                    val sysPropClass = classLoader.loadClass(propClassName)
+                    sysPropClass.declaredMethods.filter { it.name == "get" }.forEach { method ->
+                        xposedModule.hook(method).intercept { chain ->
+                            if (chain.args.firstOrNull() == "ro.csc.countryiso_code") {
+                                "CN"
+                            } else {
+                                chain.proceed()
+                            }
                         }
                     }
+                }.onFailure {
+                    if (propClassName == "android.os.SystemProperties") xlog(it)
                 }
+            }
+        }
+
+        // 收敛移动网络下 SPP 20~40 分钟的固定心跳到 5 分钟，避免国内运营商 CGNAT 掐断空闲 TCP :5223 导致验证码/短信推送延迟 15~20 分钟
+        if (optimizeCmcPush || useChinaCmcServer) {
+            runCatching {
+                val prefClass = classLoader.loadClass("com.sec.spp.common.pref.CommonPreferences")
+                val intPingGetters = setOf(
+                    "getPingFixedInterval",
+                    "getPingTempInterval",
+                    "getPingMin",
+                    "getPingMax",
+                )
+                prefClass.declaredMethods
+                    .filter { it.name in intPingGetters && it.returnType == Int::class.javaPrimitiveType }
+                    .forEach { method ->
+                        xposedModule.hook(method).intercept { chain ->
+                            val orig = chain.proceed() as? Int ?: MAX_CELLULAR_PING_MINUTES
+                            if (orig > MAX_CELLULAR_PING_MINUTES) MAX_CELLULAR_PING_MINUTES else orig
+                        }
+                    }
             }.onFailure { xlog(it) }
         }
     }

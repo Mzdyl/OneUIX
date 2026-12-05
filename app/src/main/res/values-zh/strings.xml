@@ -289,6 +289,11 @@
     <string name="virtualLanPeerIp_title">对端虚拟局域网 IP</string>
     <string name="virtualLanPeerIp_summary">对端设备的 ZeroTier IP（留空则自动从网络邻居与路由表探测）</string>
     <string name="virtualLanPeerIp_hint">例如 10.0.0.130</string>
+    <string name="virtualLanPeerIp_invalid">IPv4 地址格式无效（示例：10.0.0.160），修正前将回退自动探测</string>
+    <string name="relayCmcSipViaPd_title">通过主设备中继跨网 SIP 信令</string>
+    <string name="relayCmcSipViaPd_summary">通过虚拟局域网经主设备转发跨设备 SIP-TLS 信令，使副机在 5G 或不同宽带下也能与主设备共享出口 IP 并正常接打电话</string>
+    <string name="askSimForNonDialpadCmcCalls_title">通话记录与联系人拨号弹出选卡框</string>
+    <string name="askSimForNonDialpadCmcCalls_summary">跨设备功能开启时，从通话记录、联系人或外部链接拨号时弹出原生选卡框（本机卡 / 远程 SIM1 / 远程 SIM2），未接远程来电回拨仍自动走原远程卡</string>
     <string name="enableCmcOutgoingCall_title">外拨使用主设备 SIM</string>
     <string name="enableCmcOutgoingCall_summary">实验性：副设备外拨时交给主设备的 SIM 卡拨出。需要 CMC 音频链路可用，部分固件上会拨通但无声；关闭时回落到本机 SIM。</string>
     <string name="mdecDeviceType_title">修改跨设备角色</string>

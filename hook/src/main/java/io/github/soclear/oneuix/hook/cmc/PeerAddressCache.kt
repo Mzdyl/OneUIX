@@ -1,5 +1,7 @@
 package io.github.soclear.oneuix.hook.cmc
 
+import io.github.soclear.oneuix.common.PeerAddressValidator
+
 internal class PeerAddressCache(
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
     private val ttlMillis: Long = 300_000,
@@ -51,12 +53,6 @@ internal class PeerAddressCache(
     }
 
     companion object {
-        fun validAddress(value: String?): String? {
-            val parts = value?.trim()?.split('.') ?: return null
-            if (parts.size != 4 || parts.any { it.isEmpty() || it.any { char -> char !in '0'..'9' } }) return null
-            val numbers = parts.map { it.toIntOrNull() ?: return null }
-            if (numbers.any { it !in 0..255 } || numbers[0] == 0 || numbers[0] == 127 || numbers[0] >= 224) return null
-            return numbers.joinToString(".")
-        }
+        fun validAddress(value: String?): String? = PeerAddressValidator.validIpv4(value)
     }
 }

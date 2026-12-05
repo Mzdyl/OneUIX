@@ -6,6 +6,7 @@ import android.os.Message
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import io.github.soclear.oneuix.common.Package
+import io.github.soclear.oneuix.hook.cmc.CmcSipRelay
 import io.github.soclear.oneuix.hook.cmc.PeerAddressCache
 import io.github.soclear.oneuix.hook.util.reflect
 import io.github.soclear.oneuix.hook.util.xlog
@@ -24,11 +25,13 @@ object ImsService {
     }
     @Volatile private var latestKeepaliveAlarmId: Int? = null
     @Volatile private var resipMiscHandlerRef: WeakReference<Any>? = null
+    @Volatile private var isSipRelayingOverVirtualLan: Boolean = false
 
     context(xposedModule: XposedModule, param: XposedModuleInterface.PackageReadyParam)
     fun handleHooks(
         enableVirtualLanP2p: Boolean = false,
         virtualLanPeerIp: String = "",
+        relayCmcSipViaPd: Boolean = true,
         useChinaCmcServer: Boolean = false,
         bypassSameWifiRestriction: Boolean = false,
         unlockMobileNetwork: Boolean = false,
@@ -211,6 +214,31 @@ object ImsService {
                         }
                     } catch (t: Throwable) {
                         xlog(t)
+                    }
+                }
+            }.onFailure { xlog(it) }
+        }
+
+        // 2.5 副设备双卡 CMC 放行：防止 cmc_selected_sims_on_pd 瞬态为 -1 时 CmcImsServiceUtil 丢弃 CMC_EXTERNAL_CALL_SLOT
+        if (mdecDeviceType == 2) {
+            runCatching {
+                val clazz = classLoader.loadClass("com.sec.internal.ims.core.cmc.CmcAccountManager")
+                clazz.declaredMethods.filter { it.name == "isSupportDualSimCMC" }.forEach { method ->
+                    xposedModule.hook(method).intercept { chain ->
+                        val orig = chain.proceed() as? Boolean ?: false
+                        if (orig) return@intercept true
+                        val cr = currentContext(chain.thisObject)?.contentResolver
+                        if (cr != null) {
+                            val selected = runCatching {
+                                android.provider.Settings.Global.getInt(cr, "cmc_selected_sims_on_pd", -1)
+                            }.getOrDefault(-1)
+                            val dualSupported = runCatching {
+                                android.provider.Settings.Global.getInt(cr, "cmc_is_dual_sim_supported_on_pd", 0)
+                            }.getOrDefault(0)
+                            selected == 2 || dualSupported == 1
+                        } else {
+                            false
+                        }
                     }
                 }
             }.onFailure { xlog(it) }
@@ -501,14 +529,14 @@ object ImsService {
                     xposedModule.hook(method).intercept { chain ->
                         val origLocalIp = chain.args[2] as? String
                         val origRemoteIp = chain.args[4] as? String
-                        if (sameIpv4Subnet(origLocalIp, origRemoteIp)) {
-                            xlog("OneUIX: ${method.name} same LAN, keep $origLocalIp/$origRemoteIp")
+                        val peerIp = getPeerVirtualLanIp(virtualLanPeerIp, origRemoteIp)
+                        val localVlanIp = getVirtualLanIp()
+                        if (peerIp.isNullOrEmpty() || localVlanIp.isNullOrEmpty()) {
                             return@intercept chain.proceed()
                         }
-                        val peerIp = getPeerVirtualLanIp(virtualLanPeerIp, origRemoteIp)
-                            ?: return@intercept chain.proceed()
-                        val localVlanIp = getVirtualLanIp()
-                            ?: return@intercept chain.proceed()
+                        if (origLocalIp == localVlanIp && origRemoteIp == peerIp) {
+                            return@intercept chain.proceed()
+                        }
                         val localPort = chain.args.getOrNull(3)
                         val remotePort = chain.args.getOrNull(5)
                         xlog("OneUIX: ${method.name} before: localIp=$origLocalIp:$localPort, remoteIp=$origRemoteIp:$remotePort, peerIp=$peerIp, localVlanIp=$localVlanIp, argc=${chain.args.size}")
@@ -580,105 +608,6 @@ object ImsService {
                     }
                 }.onFailure { xlog(it) }
 
-            // 副设备连上 Wi-Fi 后，CMC 不会自己从蜂窝(rat 20)切到 WLAN(rat 18)：
-            // NetworkEventController 里那条「Wi-Fi 连上就停掉 CMC PDN」的分支要求任务处于 CONNECTING，
-            // 已经用蜂窝注册完成的 CMC 任务不会命中，于是服务器仍认为两台不同网。
-            // 这里监听网络变化，确认 Wi-Fi 已连接就主动请求一次重注册（5 分钟节流）。
-            runCatching {
-                if (mdecDeviceType == 2) {
-                    val ctx = currentContext()
-                    if (ctx != null) {
-                        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-                        val registryClass = classLoader.loadClass("com.sec.internal.ims.registry.ImsRegistry")
-                        var lastRequestAt = 0L
-                        val receiver = object : android.content.BroadcastReceiver() {
-                            override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
-                                if (System.currentTimeMillis() - lastRequestAt < 300_000L) return
-                                handler.postDelayed({
-                                    runCatching {
-                                        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-                                        val active = cm?.activeNetwork
-                                        val caps = active?.let { cm.getNetworkCapabilities(it) }
-                                        if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true) {
-                                            lastRequestAt = System.currentTimeMillis()
-                                            val regMgr = try {
-                                                registryClass.getDeclaredMethod("getRegistrationManager").invoke(null)
-                                            } catch (e: java.lang.reflect.InvocationTargetException) {
-                                                if (e.cause is NullPointerException) null else throw e
-                                            }
-                                            regMgr?.reflect?.call("requestTryRegister", 0)
-                                            if (regMgr != null) diag("OneUIX: wifi connected, requested CMC re-registration")
-                                        }
-                                    }.onFailure { xlog(it) }
-                                }, 8_000L)
-                            }
-                        }
-                        ctx.registerReceiver(receiver, android.content.IntentFilter("android.net.conn.CONNECTIVITY_CHANGE"))
-                        diag("OneUIX: CMC wifi-reconnect observer installed")
-                    }
-                }
-            }.onFailure { xlog(it) }
-
-        // CMC 注册守护：待机久了 SamsungCMC_SD/PD 会悄悄掉到 IDLE，非得重启 imsservice 才能恢复。
-        // 每 120 秒查一次 SlotBasedConfig 里的 CMC 注册，连续两次缺失就主动请求重注册。
-        runCatching {
-            val slotBasedConfigClass = classLoader.loadClass("com.sec.internal.ims.core.SlotBasedConfig")
-            val getInstance = slotBasedConfigClass.getDeclaredMethod("getInstance", Int::class.javaPrimitiveType)
-            val registryClass = classLoader.loadClass("com.sec.internal.ims.registry.ImsRegistry")
-            val handler = android.os.Handler(android.os.Looper.getMainLooper())
-            var missCount = 0
-            val task = object : Runnable {
-                override fun run() {
-                    runCatching {
-                        val slot = getInstance.invoke(null, 0)
-                        val registrations = slot?.reflect?.call("getImsRegistrations") as? Map<*, *>
-                        val cmcRegistered = registrations?.values?.any { registration ->
-                            val profile = registration?.reflect?.call("getImsProfile")
-                            val profileName = profile?.reflect?.call("getName") as? String ?: ""
-                            profileName.contains("CMC")
-                        } ?: false
-                        if (cmcRegistered) {
-                            if (missCount != 0) diag("OneUIX: CMC registration back")
-                            missCount = 0
-                        } else {
-                            missCount++
-                            diag("OneUIX: CMC registration missing (miss=$missCount)")
-                            if (missCount >= 2) {
-                                missCount = 0
-                                val regMgr = try {
-                                    registryClass.getDeclaredMethod("getRegistrationManager").invoke(null)
-                                } catch (e: java.lang.reflect.InvocationTargetException) {
-                                    if (e.cause is NullPointerException) null else throw e
-                                }
-                                regMgr?.reflect?.call("requestTryRegister", 0)
-                                if (regMgr != null) diag("OneUIX: requested CMC re-registration")
-                            }
-                        }
-                    }.onFailure { xlog(it) }
-                    handler.postDelayed(this, 120_000L)
-                }
-            }
-            handler.postDelayed(task, 120_000L)
-        }.onFailure { xlog(it) }
-
-        // 探针：进程起来几秒后再打，便于不拨号就确认 ZeroTier Network 能否取到
-                runCatching {
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        runCatching {
-                            val ctx = currentContext()
-                            val dump = runCatching {
-                                val cm = ctx?.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-                                cm?.allNetworks?.joinToString { n ->
-                                    "${n}:iface=" + runCatching { cm.getLinkProperties(n)?.interfaceName }.getOrNull()
-                                } ?: "no-cm"
-                            }.getOrElse { "err:$it" }
-                            xlog(
-                                "OneUIX: virtual LAN probe -> network=${virtualLanNetwork(ctx)}, " +
-                                    "localIp=${getVirtualLanIp()}, hasContext=${ctx != null}, nets=$dump"
-                            )
-                        }
-                    }, 8000L)
-                }
             }.onFailure { xlog(it) }
 
             // 主设备端 (S21+/PD)：拦截 ResipCmcHandler.sreCreateStream 与 sreSetNetId
@@ -697,10 +626,6 @@ object ImsService {
                         xlog("OneUIX: sreCreateStream before: streamType=$streamType, localIp=$origLocalIp, remoteIp=$origRemoteIp, peerIp=$peerIp, localVlanIp=$localVlanIp")
                         // 严禁篡改运营商 VoLTE 流（IPv6 240e:...），仅对 CMC 流（IPv4 地址）替换虚拟局域网 IP
                         val isCmcStream = (origLocalIp != null && !origLocalIp.contains(":") && origRemoteIp != null && !origRemoteIp.contains(":"))
-                        if (isCmcStream && sameIpv4Subnet(origLocalIp, origRemoteIp)) {
-                            xlog("OneUIX: sreCreateStream same LAN, keep $origLocalIp/$origRemoteIp")
-                            return@intercept chain.proceed()
-                        }
                         val result = if (isCmcStream) {
                             val newArgs = chain.args.toTypedArray()
                             if (!peerIp.isNullOrEmpty()) {
@@ -753,20 +678,122 @@ object ImsService {
                 uaClass.declaredMethods.filter { it.name == "updateRouteTable" }.forEach { method ->
                     xposedModule.hook(method).intercept { chain ->
                         val addr = chain.args[1] as? String
-                        xlog("OneUIX: UserAgent.updateRouteTable intercepted: addr=$addr")
+                        diag("OneUIX: UserAgent.updateRouteTable intercepted: addr=$addr")
                         val peerIp = getPeerVirtualLanIp(virtualLanPeerIp)
                         val localIp = getVirtualLanIp()
                         if (addr == peerIp || addr == localIp || (addr != null && (addr.startsWith("10.0.0.") || addr.startsWith("192.168.")))) {
-                            xlog("OneUIX: UserAgent.updateRouteTable bypassed for: $addr")
+                            diag("OneUIX: UserAgent.updateRouteTable bypassed for: $addr")
                             return@intercept null
                         }
                         chain.proceed()
                     }
                 }
             }.onFailure { xlog(it) }
+
+            // 8. 主设备锚定 ZeroTier SIP-TLS 信令出口中继（解决异地跨网/5G下三星 SBC 公网源 IP 不一致丢弃 INVITE）
+            if (relayCmcSipViaPd) {
+                if (mdecDeviceType == 1) {
+                    CmcSipRelay.startOnPrimaryDevice(
+                        ports = listOf(8000, 5061),
+                        allowedManualPeerIp = virtualLanPeerIp,
+                        localVlanIpProvider = { getVirtualLanIp() },
+                        contextProvider = { currentContext() },
+                        fallbackHostProvider = { port ->
+                            getCurrentCmcPcscfHostname(classLoader)
+                                ?: if (port == 8000) "pcscf1-c0-cn1.mdc-prd.cn" else "cn-centralsbc.samsungims.com"
+                        },
+                        onPeerConnected = { clientIp ->
+                            peerAddresses.remember(null, clientIp)
+                        },
+                        log = { msg -> xlog(msg) },
+                    )
+                } else if (mdecDeviceType == 2) {
+                    // 进程初始化时异步探测主设备 SIP 中继，预热可达性缓存
+                    getPeerVirtualLanIp(virtualLanPeerIp)?.let { peerIp ->
+                        CmcSipRelay.probeAsync(peerIp, 8000)
+                        CmcSipRelay.probeAsync(peerIp, 5061)
+                    }
+
+                    // 8.1 在 RegistrationGovernorCmc 更新 P-CSCF IP 列表时将主设备 ZeroTier IP 置顶（保留真实 SBC IP 兜底）
+                    runCatching {
+                        val govBaseClass = classLoader.loadClass("com.sec.internal.ims.core.RegistrationGovernorBase")
+                        govBaseClass.declaredMethods
+                            .filter { it.name == "updatePcscfIpList" && it.parameterTypes.size == 2 }
+                            .forEach { method ->
+                                xposedModule.hook(method).intercept { chain ->
+                                    if (!chain.thisObject.javaClass.name.endsWith("RegistrationGovernorCmc")) {
+                                        return@intercept chain.proceed()
+                                    }
+                                    val task = runCatching { chain.thisObject.reflect["mTask"] }.getOrNull()
+                                    val profile = runCatching { task?.reflect?.call("getProfile") }.getOrNull()
+                                    val cmcType = runCatching { profile?.reflect?.call("getCmcType") as? Int }.getOrNull() ?: 0
+                                    if (cmcType == 2) {
+                                        val sipPort = (runCatching { profile?.reflect?.call("getSipPort") as? Int }.getOrNull())
+                                            ?.takeIf { it > 0 } ?: 8000
+                                        val peerIp = getPeerVirtualLanIp(virtualLanPeerIp)
+                                        if (peerIp != null && hasVirtualLanInterface() && CmcSipRelay.isPeerRelayReachable(peerIp, sipPort)) {
+                                            @Suppress("UNCHECKED_CAST")
+                                            val origList = (chain.args[0] as? List<String>) ?: emptyList()
+                                            val merged = ArrayList<String>(origList.size + 1).apply {
+                                                add(peerIp)
+                                                addAll(origList.filterNot { it == peerIp })
+                                            }
+                                            val newArgs = chain.args.toTypedArray()
+                                            newArgs[0] = merged
+                                            xlog("OneUIX: CMC SD P-CSCF prepended PD ZeroTier relay $peerIp:$sipPort")
+                                            return@intercept chain.proceed(newArgs)
+                                        }
+                                    }
+                                    chain.proceed()
+                                }
+                            }
+                    }.onFailure { xlog(it) }
+
+                    // 8.2 在 ResipRegistrationManager.registerInternal / createUserAgent 中切换至虚拟局域网接口与主设备 IP，并解绑 netId
+                    runCatching {
+                        val resipRegClass = classLoader.loadClass("com.sec.internal.ims.core.handler.secims.ResipRegistrationManager")
+                        resipRegClass.declaredMethods
+                            .filter { (it.name == "registerInternal" || it.name == "createUserAgent") && it.parameterTypes.size >= 3 }
+                            .forEach { method ->
+                                xposedModule.hook(method).intercept { chain ->
+                                    val task = chain.args.getOrNull(0)
+                                    val profile = runCatching { task?.reflect?.call("getProfile") }.getOrNull()
+                                    val cmcType = runCatching { profile?.reflect?.call("getCmcType") as? Int }.getOrNull() ?: 0
+                                    if (cmcType == 2) {
+                                        val sipPort = (runCatching { profile?.reflect?.call("getSipPort") as? Int }.getOrNull())
+                                            ?.takeIf { it > 0 } ?: 8000
+                                        val peerIp = getPeerVirtualLanIp(virtualLanPeerIp)
+                                        val vlanIface = getVirtualLanInterfaceName()
+                                        val currentPcscf = chain.args.getOrNull(2) as? String
+                                        if (peerIp != null && vlanIface != null &&
+                                            (currentPcscf == peerIp || CmcSipRelay.isPeerRelayReachable(peerIp, sipPort))
+                                        ) {
+                                            isSipRelayingOverVirtualLan = true
+                                            val newArgs = chain.args.toTypedArray()
+                                            newArgs[1] = vlanIface
+                                            newArgs[2] = peerIp
+                                            xlog("OneUIX: ${method.name} routing SamsungCMC_SD via PD relay $peerIp:$sipPort on $vlanIface")
+                                            val result = chain.proceed(newArgs)
+                                            if (method.name == "createUserAgent" && result != null) {
+                                                runCatching {
+                                                    val uaProfile = result.reflect.call("getUaProfile")
+                                                    uaProfile?.reflect?.set("netId", 0L)
+                                                }.onFailure { xlog(it) }
+                                            }
+                                            return@intercept result
+                                        } else {
+                                            isSipRelayingOverVirtualLan = false
+                                        }
+                                    }
+                                    chain.proceed()
+                                }
+                            }
+                    }.onFailure { xlog(it) }
+                }
+            }
         }
 
-        // 优化 SIP KeepAlive 心跳间隔：将 300,000ms (5分钟) 钳制到 60,000ms (60秒)，彻底解决路由器/NAT 超时丢弃 TLS 映射导致首次来电接不通
+        // 记录短间隔 KeepAlive 闹钟引用，严禁钳制 480,000ms SIP REGISTER/SUBSCRIBE 续期定时器（避免每 8 分钟 reason=41 被服务器踢下线）
         runCatching {
             val clazz = classLoader.loadClass("com.sec.internal.ims.core.handler.secims.ResipMiscHandler")
             val method = clazz.getDeclaredMethod(
@@ -779,19 +806,155 @@ object ImsService {
                 val id = chain.args[0] as? Int ?: 0
                 val delay = chain.args[1] as? Int ?: 0
                 val isKeepAlive = chain.args[2] as? Boolean ?: false
-                if (isKeepAlive) {
+                if (isKeepAlive && delay in 1..360_000) {
                     latestKeepaliveAlarmId = id
                     resipMiscHandlerRef = WeakReference(chain.thisObject)
-                    val targetDelay = 60000
-                    if (delay > targetDelay) {
-                        val newArgs = chain.args.toTypedArray()
-                        newArgs[1] = targetDelay
-                        xlog("OneUIX: Clamped IMS keepalive timer from $delay ms to $targetDelay ms (id=$id)")
-                        return@intercept chain.proceed(newArgs)
-                    }
                 }
                 chain.proceed()
             }
+        }.onFailure { xlog(it) }
+
+        // 监听非主动 CMC 注销（如 reason=41 瞬断），1.5 秒内快速触发重注册而不是干等看门狗
+        runCatching {
+            val regBaseClass = classLoader.loadClass("com.sec.internal.ims.core.RegistrationManagerBase")
+            val registryClass = classLoader.loadClass("com.sec.internal.ims.registry.ImsRegistry")
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            var pendingRetry: Runnable? = null
+            regBaseClass.declaredMethods.filter { it.name == "onDeregistered" }.forEach { method ->
+                xposedModule.hook(method).intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        val task = chain.args.firstOrNull { arg ->
+                            arg != null && arg.javaClass.name.contains("RegisterTask")
+                        }
+                        val profile = task?.reflect?.call("getProfile")
+                        val cmcType = profile?.reflect?.call("getCmcType") as? Int ?: 0
+                        val profileName = profile?.reflect?.call("getName") as? String ?: ""
+                        val isRequested = chain.args.firstOrNull { it is Boolean } as? Boolean ?: false
+                        if ((cmcType != 0 || profileName.contains("CMC")) && !isRequested) {
+                            val phoneId = runCatching { task?.reflect?.call("getPhoneId") as? Int }.getOrNull() ?: 0
+                            pendingRetry?.let { mainHandler.removeCallbacks(it) }
+                            val retry = Runnable {
+                                runCatching {
+                                    val regMgr = getRegistrationManagerSafe(registryClass)
+                                    regMgr?.reflect?.call("requestTryRegister", phoneId)
+                                    diag("OneUIX: fast-recovered CMC registration after unsolicited deregister (slot=$phoneId)")
+                                }.onFailure { xlog(it) }
+                            }
+                            pendingRetry = retry
+                            mainHandler.postDelayed(retry, 1_500L)
+                        }
+                    }.onFailure { xlog(it) }
+                    result
+                }
+            }
+        }.onFailure { xlog(it) }
+
+        // 状态感知的 Wi-Fi 切换监听器（独立于 enableVirtualLanP2p，取消 5 分钟死节流）
+        runCatching {
+            val ctx = currentContext()
+            val cm = ctx?.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            if (cm != null) {
+                val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                val registryClass = classLoader.loadClass("com.sec.internal.ims.registry.ImsRegistry")
+                val slotBasedConfigClass = classLoader.loadClass("com.sec.internal.ims.core.SlotBasedConfig")
+                val getInstance = slotBasedConfigClass.getDeclaredMethod("getInstance", Int::class.javaPrimitiveType)
+                var pendingCheck: Runnable? = null
+
+                fun scheduleCmcCheck() {
+                    pendingCheck?.let { handler.removeCallbacks(it) }
+                    val r = Runnable {
+                        runCatching {
+                            val slot = getInstance.invoke(null, 0)
+                            @Suppress("UNCHECKED_CAST")
+                            val tasks = slot?.reflect?.call("getRegistrationTasks") as? List<Any> ?: return@runCatching
+                            val cmcTasks = tasks.filter { task ->
+                                val profile = runCatching { task.reflect.call("getProfile") }.getOrNull()
+                                val cmcType = runCatching { profile?.reflect?.call("getCmcType") as? Int }.getOrNull() ?: 0
+                                val name = runCatching { profile?.reflect?.call("getName") as? String }.getOrNull() ?: ""
+                                cmcType != 0 || name.contains("CMC")
+                            }
+                            val regMgr = getRegistrationManagerSafe(registryClass) ?: return@runCatching
+                            for (task in cmcTasks) {
+                                val stateStr = runCatching { task.reflect.call("getState")?.toString() }.getOrNull() ?: ""
+                                val rat = runCatching { task.reflect.call("getRegistrationRat") as? Int }.getOrNull() ?: 0
+                                if (stateStr != "REGISTERED") {
+                                    regMgr.reflect.call("requestTryRegister", 0)
+                                    diag("OneUIX: wifi validated, CMC task state=$stateStr -> requestTryRegister")
+                                } else if (!isSipRelayingOverVirtualLan && rat != 18) {
+                                    runCatching {
+                                        regMgr.reflect.call("deregister", task, false, true, "wifi connected")
+                                    }
+                                    handler.postDelayed({
+                                        runCatching { regMgr.reflect.call("requestTryRegister", 0) }
+                                    }, 1_000L)
+                                    diag("OneUIX: wifi validated, CMC stuck on rat=$rat -> re-register on WLAN")
+                                }
+                            }
+                        }.onFailure { xlog(it) }
+                    }
+                    pendingCheck = r
+                    handler.postDelayed(r, 2_000L)
+                }
+
+                val request = android.net.NetworkRequest.Builder()
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    .build()
+                cm.registerNetworkCallback(request, object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) {
+                        scheduleCmcCheck()
+                    }
+
+                    override fun onCapabilitiesChanged(
+                        network: android.net.Network,
+                        caps: android.net.NetworkCapabilities
+                    ) {
+                        if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        ) {
+                            scheduleCmcCheck()
+                        }
+                    }
+                })
+                diag("OneUIX: state-aware CMC wifi NetworkCallback installed")
+            }
+        }.onFailure { xlog(it) }
+
+        // CMC 注册守护（独立于 enableVirtualLanP2p）：每 120 秒巡检一次，连续两次缺失则主动请求重注册
+        runCatching {
+            val slotBasedConfigClass = classLoader.loadClass("com.sec.internal.ims.core.SlotBasedConfig")
+            val getInstance = slotBasedConfigClass.getDeclaredMethod("getInstance", Int::class.javaPrimitiveType)
+            val registryClass = classLoader.loadClass("com.sec.internal.ims.registry.ImsRegistry")
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            var missCount = 0
+            val task = object : Runnable {
+                override fun run() {
+                    runCatching {
+                        val slot = getInstance.invoke(null, 0)
+                        val registrations = slot?.reflect?.call("getImsRegistrations") as? Map<*, *>
+                        val cmcRegistered = registrations?.values?.any { registration ->
+                            val profile = registration?.reflect?.call("getImsProfile")
+                            val profileName = profile?.reflect?.call("getName") as? String ?: ""
+                            profileName.contains("CMC")
+                        } ?: false
+                        if (cmcRegistered) {
+                            if (missCount != 0) diag("OneUIX: CMC registration back")
+                            missCount = 0
+                        } else {
+                            missCount++
+                            diag("OneUIX: CMC registration missing (miss=$missCount)")
+                            if (missCount >= 2) {
+                                missCount = 0
+                                val regMgr = getRegistrationManagerSafe(registryClass)
+                                regMgr?.reflect?.call("requestTryRegister", 0)
+                                if (regMgr != null) diag("OneUIX: requested CMC re-registration")
+                            }
+                        }
+                    }.onFailure { xlog(it) }
+                    handler.postDelayed(this, 120_000L)
+                }
+            }
+            handler.postDelayed(task, 120_000L)
         }.onFailure { xlog(it) }
 
         // CMC P2P 呼叫的 SIP 等待窗口保持系统原生 10s：
@@ -891,6 +1054,41 @@ object ImsService {
         } ?: false
     } catch (_: Throwable) {
         false
+    }
+
+    private fun getRegistrationManagerSafe(registryClass: Class<*>): Any? = try {
+        registryClass.getDeclaredMethod("getRegistrationManager").invoke(null)
+    } catch (e: java.lang.reflect.InvocationTargetException) {
+        if (e.cause is NullPointerException) null else throw e
+    }
+
+    private fun getCurrentCmcPcscfHostname(classLoader: ClassLoader): String? = try {
+        val slotBasedConfigClass = classLoader.loadClass("com.sec.internal.ims.core.SlotBasedConfig")
+        val slot = slotBasedConfigClass.getDeclaredMethod("getInstance", Int::class.javaPrimitiveType).invoke(null, 0)
+        @Suppress("UNCHECKED_CAST")
+        val tasks = slot?.reflect?.call("getRegistrationTasks") as? List<Any>
+        tasks?.firstNotNullOfOrNull { task ->
+            val profile = runCatching { task.reflect.call("getProfile") }.getOrNull()
+            val cmcType = runCatching { profile?.reflect?.call("getCmcType") as? Int }.getOrNull() ?: 0
+            if (cmcType != 0) {
+                (runCatching { task.reflect.call("getPcscfHostname") as? String }.getOrNull())
+                    ?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun getVirtualLanInterfaceName(): String? = try {
+        NetworkInterface.getNetworkInterfaces()?.toList()?.firstOrNull { iface ->
+            (iface.name.startsWith("zt") || iface.name.startsWith("tun") || iface.name.startsWith("wg")) &&
+                iface.isUp &&
+                iface.inetAddresses.toList().any { it is Inet4Address && !it.isLoopbackAddress }
+        }?.name
+    } catch (_: Throwable) {
+        null
     }
 
     private fun getVirtualLanIp(): String? = try {

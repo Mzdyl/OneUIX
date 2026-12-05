@@ -1,5 +1,6 @@
 package io.github.soclear.oneuix.data
 
+import io.github.soclear.oneuix.common.PeerAddressValidator
 import io.github.soclear.oneuix.common.Preference
 import io.github.soclear.oneuix.common.PreferenceJson
 import io.github.soclear.oneuix.common.SPenTranslationSource
@@ -266,5 +267,31 @@ class PreferenceCodecTest {
         assertTrue(decoded.systemUI.aod.removeAODBrightnessLimit)
         assertTrue(decoded.systemUI.other.deferFaceUnlockUntilSwipe)
         assertTrue(decoded.other.fixMyFilesNetworkStorage)
+    }
+
+    @Test
+    fun `new cmc call options default true and round trip`() {
+        val defaults = decodePreference("{}")
+        assertTrue(defaults.call.relayCmcSipViaPd)
+        assertTrue(defaults.call.askSimForNonDialpadCmcCalls)
+
+        val disabled = decodePreference(
+            """{"call":{"relayCmcSipViaPd":false,"askSimForNonDialpadCmcCalls":false}}"""
+        )
+        assertFalse(disabled.call.relayCmcSipViaPd)
+        assertFalse(disabled.call.askSimForNonDialpadCmcCalls)
+
+        val encoded = PreferenceJson.encodeToString(Preference.serializer(), disabled)
+        assertEquals(disabled, decodePreference(encoded))
+    }
+
+    @Test
+    fun `peer ipv4 validator trims valid addresses and rejects typos`() {
+        assertEquals("10.0.0.160", PeerAddressValidator.validIpv4(" 10.0.0.160 "))
+        assertEquals("192.168.86.11", PeerAddressValidator.validIpv4("192.168.86.11"))
+        assertNull(PeerAddressValidator.validIpv4("o10.0.0.130"))
+        assertNull(PeerAddressValidator.validIpv4("127.0.0.1"))
+        assertNull(PeerAddressValidator.validIpv4("10.0.0.256"))
+        assertNull(PeerAddressValidator.validIpv4(""))
     }
 }

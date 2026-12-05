@@ -208,6 +208,8 @@ data class Preference(
         val fixCmcPushToken: Boolean = false,
         val enableVirtualLanP2p: Boolean = false,
         val virtualLanPeerIp: String = "",
+        val relayCmcSipViaPd: Boolean = true,
+        val askSimForNonDialpadCmcCalls: Boolean = true,
         val mdecDeviceType: Int = 0,
         val supportCallAndTextOnOtherDevices: Boolean = false,
         // 实验项：让副设备外拨真的走 CMC（用主设备的卡）。

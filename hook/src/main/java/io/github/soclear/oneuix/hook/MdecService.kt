@@ -98,9 +98,6 @@ object MdecService {
 
             runCatching {
                 val clazz = classLoader.loadClass("com.samsung.android.sdk.smp.common.preference.PrefManager")
-                clazz.declaredMethods.filter { it.name == "isSppDeactivated" }.forEach {
-                    xposedModule.hook(it).intercept { false }
-                }
                 clazz.declaredMethods.filter { it.name == "isSmpDeactivated" }.forEach {
                     xposedModule.hook(it).intercept { false }
                 }
@@ -315,18 +312,26 @@ object MdecService {
         // 这里在游标为空时补一个较早的时间，触发一次完整补拉，只做一次避免反复请求。
         runCatching {
             val clazz = classLoader.loadClass("com.samsung.android.mdecservice.nms.push.LostPushDetectorBase")
-            val recovered = java.util.concurrent.atomic.AtomicBoolean(false)
+            // 按子类类型独立追踪游标恢复状态，避免 CallLog 游标恢复饿死 Message 短信游标恢复
+            val recoveredDetectors = java.util.concurrent.ConcurrentHashMap.newKeySet<Class<*>>()
             // 空游标时 isPushHistoryExist() 返回 false，recordPushHistory 就不会触发 makeSearchOperation，
             // 所以两处必须一起改：先伪造"存在历史"，再补一个较早的时间作为搜索起点。
             clazz.declaredMethods.filter { it.name == "isPushHistoryExist" }.forEach { method ->
                 xposedModule.hook(method).intercept { chain ->
                     val result = chain.proceed() as? Boolean ?: false
-                    if (!result && recovered.compareAndSet(false, true)) {
-                        xlog("OneUIX: empty push history, force catch-up search")
+                    val detectorClass = chain.thisObject.javaClass
+                    if (!result && recoveredDetectors.add(detectorClass)) {
+                        xlog("OneUIX: empty push history (${detectorClass.simpleName}), force catch-up search")
                         true
                     } else {
                         result
                     }
+                }
+            }
+            clazz.declaredMethods.filter { it.name == "resetPushHistory" }.forEach { method ->
+                xposedModule.hook(method).intercept { chain ->
+                    recoveredDetectors.remove(chain.thisObject.javaClass)
+                    chain.proceed()
                 }
             }
             clazz.declaredMethods.filter { it.name == "getLastReceivedPushTime" }.forEach { method ->
@@ -346,22 +351,23 @@ object MdecService {
         }.onFailure { xlog(it) }
 
         if (fixCmcPushToken) {
+            val dummyToken = "0601654ea47c88733b28e4dd16337de73ca565708951ceaddcccf31864bbff88d3a6ead706818c09dfaa5201e359ccc58680"
+            fun resolvePushToken(ctx: Context?, orig: String?): String? {
+                val sppInstalled = ctx?.let {
+                    runCatching { it.packageManager.getPackageInfo("com.sec.spp.push", 0) }.isSuccess
+                } ?: false
+                return when {
+                    orig == dummyToken -> if (sppInstalled) null else dummyToken
+                    !sppInstalled && orig.isNullOrEmpty() -> dummyToken
+                    else -> orig
+                }
+            }
+
             runCatching {
                 val clazz = classLoader.loadClass("com.samsung.android.mdecservice.entitlement.provider.dao.EntitlementProviderDao")
                 val method = clazz.getDeclaredMethod("getPushToken", Context::class.java)
                 xposedModule.hook(method).intercept { chain ->
-                    val result = chain.proceed() as? String
-                    val ctx = chain.args.firstOrNull() as? Context
-                    val sppInstalled = ctx?.let {
-                        runCatching { it.packageManager.getPackageInfo("com.sec.spp.push", 0) }.isSuccess
-                    } ?: false
-                    if (result == "0601654ea47c88733b28e4dd16337de73ca565708951ceaddcccf31864bbff88d3a6ead706818c09dfaa5201e359ccc58680") {
-                        null
-                    } else if (!sppInstalled && result.isNullOrEmpty()) {
-                        "0601654ea47c88733b28e4dd16337de73ca565708951ceaddcccf31864bbff88d3a6ead706818c09dfaa5201e359ccc58680"
-                    } else {
-                        result
-                    }
+                    resolvePushToken(chain.args.firstOrNull() as? Context, chain.proceed() as? String)
                 }
             }.onFailure { xlog(it) }
 
@@ -380,32 +386,55 @@ object MdecService {
 
             runCatching {
                 val clazz = classLoader.loadClass("com.samsung.android.sdk.smp.Smp")
-                val method = clazz.getDeclaredMethod("getPushToken", Context::class.java)
-                xposedModule.hook(method).intercept { chain ->
-                    val result = chain.proceed() as? String
-                    val ctx = chain.args.firstOrNull() as? Context
-                    val sppInstalled = ctx?.let {
-                        runCatching { it.packageManager.getPackageInfo("com.sec.spp.push", 0) }.isSuccess
-                    } ?: false
-                    if (result == "0601654ea47c88733b28e4dd16337de73ca565708951ceaddcccf31864bbff88d3a6ead706818c09dfaa5201e359ccc58680") {
-                        null
-                    } else if (!sppInstalled && result.isNullOrEmpty()) {
-                        "0601654ea47c88733b28e4dd16337de73ca565708951ceaddcccf31864bbff88d3a6ead706818c09dfaa5201e359ccc58680"
-                    } else {
-                        result
+                clazz.declaredMethods.filter { it.name == "getPushToken" }.forEach { method ->
+                    if (method.parameterTypes.size == 1 && method.parameterTypes[0] == Context::class.java) {
+                        xposedModule.hook(method).intercept { chain ->
+                            resolvePushToken(chain.args.firstOrNull() as? Context, chain.proceed() as? String)
+                        }
+                    } else if (method.parameterTypes.size == 2 && method.parameterTypes[0] == Context::class.java) {
+                        xposedModule.hook(method).intercept { chain ->
+                            val ctx = chain.args[0] as? Context
+                            val cb = chain.args[1]
+                            val sppInstalled = ctx?.let {
+                                runCatching { it.packageManager.getPackageInfo("com.sec.spp.push", 0) }.isSuccess
+                            } ?: false
+                            if (!sppInstalled && cb != null) {
+                                runCatching {
+                                    cb.javaClass.declaredMethods.firstOrNull { it.name == "onSuccess" }?.invoke(cb, dummyToken)
+                                }
+                                null
+                            } else {
+                                chain.proceed()
+                            }
+                        }
                     }
                 }
             }.onFailure { xlog(it) }
 
             runCatching {
                 val clazz = classLoader.loadClass("com.samsung.android.sdk.smp.Smp")
-                val method = clazz.getDeclaredMethod("getPushType", Context::class.java)
-                xposedModule.hook(method).intercept { chain ->
-                    val result = chain.proceed() as? String
-                    if (result.isNullOrEmpty() || result == "fcm") {
-                        "spp"
-                    } else {
-                        result
+                clazz.declaredMethods.filter { it.name == "getPushType" }.forEach { method ->
+                    if (method.parameterTypes.size == 1 && method.parameterTypes[0] == Context::class.java) {
+                        xposedModule.hook(method).intercept { chain ->
+                            val result = chain.proceed() as? String
+                            if (result.isNullOrEmpty() || result == "fcm") "spp" else result
+                        }
+                    } else if (method.parameterTypes.size == 2 && method.parameterTypes[0] == Context::class.java) {
+                        xposedModule.hook(method).intercept { chain ->
+                            val ctx = chain.args[0] as? Context
+                            val cb = chain.args[1]
+                            val sppInstalled = ctx?.let {
+                                runCatching { it.packageManager.getPackageInfo("com.sec.spp.push", 0) }.isSuccess
+                            } ?: false
+                            if (!sppInstalled && cb != null) {
+                                runCatching {
+                                    cb.javaClass.declaredMethods.firstOrNull { it.name == "onSuccess" }?.invoke(cb, "spp")
+                                }
+                                null
+                            } else {
+                                chain.proceed()
+                            }
+                        }
                     }
                 }
             }.onFailure { xlog(it) }
@@ -458,8 +487,10 @@ object MdecService {
                         cv.put("subscription_component_name", "com.android.phone/com.android.services.telephony.TelephonyConnectionService")
                     }
                     val subId = cv.getAsString("subscription_id")
-                    val newSubId = if (subId == "2") "CMC_1" else "CMC_0"
-                    cv.put("subscription_id", newSubId)
+                    if (subId != "CMC_0" && subId != "CMC_1") {
+                        val newSubId = if (subId == "2") "CMC_1" else "CMC_0"
+                        cv.put("subscription_id", newSubId)
+                    }
                 }
                 chain.proceed()
             }
@@ -477,8 +508,10 @@ object MdecService {
                     }
                     if (cv.containsKey("subscription_id")) {
                         val subId = cv.getAsString("subscription_id")
-                        val newSubId = if (subId == "2") "CMC_1" else "CMC_0"
-                        cv.put("subscription_id", newSubId)
+                        if (subId != "CMC_0" && subId != "CMC_1") {
+                            val newSubId = if (subId == "2") "CMC_1" else "CMC_0"
+                            cv.put("subscription_id", newSubId)
+                        }
                     }
                 }
                 chain.proceed()
@@ -534,12 +567,6 @@ object MdecService {
                     val accessToken = chain.args.getOrNull(1) as? String ?: ""
                     var authUrl = chain.args.getOrNull(3) as? String ?: ""
 
-                    if (accessToken.isNotEmpty()) {
-                        saAccessTokenField.set(sam, accessToken)
-                    }
-                    if (accountId.isNotEmpty()) {
-                        saIdField.set(sam, accountId)
-                    }
                     if (useChinaCmcServer && (authUrl.isEmpty() || !authUrl.contains(".cn"))) {
                         authUrl = "cn-auth2.samsungosp.com.cn"
                     } else if (authUrl.isEmpty()) {
@@ -561,8 +588,19 @@ object MdecService {
                             authUrl = "cn-auth2.samsungosp.com.cn"
                         }
                     }
-                    if (authUrl.isNotEmpty()) {
-                        saAuthUrlField.set(sam, authUrl)
+                    val lockObj = runCatching {
+                        samClass.getDeclaredField("mSamsungAccountInfoLock").apply { isAccessible = true }.get(sam)
+                    }.getOrNull() ?: sam
+                    synchronized(lockObj) {
+                        if (accessToken.isNotEmpty()) {
+                            saAccessTokenField.set(sam, accessToken)
+                        }
+                        if (accountId.isNotEmpty()) {
+                            saIdField.set(sam, accountId)
+                        }
+                        if (authUrl.isNotEmpty()) {
+                            saAuthUrlField.set(sam, authUrl)
+                        }
                     }
 
                     val entitlementMan = entitlementManField.get(sam)
@@ -600,12 +638,20 @@ object MdecService {
                     val saAccessTokenField = sam.javaClass.getDeclaredField("mSaAccessToken").apply { isAccessible = true }
                     val saIdField = sam.javaClass.getDeclaredField("mSaId").apply { isAccessible = true }
                     val saAuthUrlField = sam.javaClass.getDeclaredField("mSaAuthUrl").apply { isAccessible = true }
-                    val token = saAccessTokenField.get(sam) as? String
-                    val id = saIdField.get(sam) as? String
-                    var authUrl = saAuthUrlField.get(sam) as? String
+                    val lockObj = runCatching {
+                        sam.javaClass.getDeclaredField("mSamsungAccountInfoLock").apply { isAccessible = true }.get(sam)
+                    }.getOrNull() ?: sam
+                    var token: String?
+                    var id: String?
+                    var authUrl: String?
+                    synchronized(lockObj) {
+                        token = saAccessTokenField.get(sam) as? String
+                        id = saIdField.get(sam) as? String
+                        authUrl = saAuthUrlField.get(sam) as? String
+                    }
+                    var updatedAuthUrl: String? = null
                     if (useChinaCmcServer && (authUrl.isNullOrEmpty() || !authUrl.contains(".cn"))) {
-                        authUrl = "cn-auth2.samsungosp.com.cn"
-                        saAuthUrlField.set(sam, authUrl)
+                        updatedAuthUrl = "cn-auth2.samsungosp.com.cn"
                     } else if (authUrl.isNullOrEmpty()) {
                         val ctx = runCatching {
                             sam.javaClass.getDeclaredField("mContext").apply { isAccessible = true }.get(sam) as? Context
@@ -617,16 +663,19 @@ object MdecService {
                                 val saInfo = getSaInfoMethod.invoke(null, ctx)
                                 if (saInfo != null) {
                                     val api = saInfo.javaClass.getDeclaredMethod("getApiServerUrl").invoke(saInfo) as? String
-                                    if (!api.isNullOrEmpty()) authUrl = api
+                                    if (!api.isNullOrEmpty()) updatedAuthUrl = api
                                 }
                             }
                         }
-                        if (authUrl.isNullOrEmpty() && useChinaCmcServer) {
-                            authUrl = "cn-auth2.samsungosp.com.cn"
+                        if (updatedAuthUrl.isNullOrEmpty() && useChinaCmcServer) {
+                            updatedAuthUrl = "cn-auth2.samsungosp.com.cn"
                         }
-                        if (!authUrl.isNullOrEmpty()) {
-                            saAuthUrlField.set(sam, authUrl)
+                    }
+                    if (!updatedAuthUrl.isNullOrEmpty()) {
+                        synchronized(lockObj) {
+                            saAuthUrlField.set(sam, updatedAuthUrl)
                         }
+                        authUrl = updatedAuthUrl
                     }
                     !token.isNullOrEmpty() && !id.isNullOrEmpty() && !authUrl.isNullOrEmpty()
                 }
@@ -652,48 +701,35 @@ object MdecService {
                             Settings.Global.putString(context.contentResolver, "cmc_device_type", targetStr)
                         }
                     }
-                    if (useChinaCmcServer) {
-                        runCatching {
-                            val daoClass = classLoader.loadClass("com.samsung.android.mdecservice.entitlement.provider.dao.EntitlementProviderDao")
-                            val updateAcs = daoClass.getDeclaredMethod("updateSpecificDefaultAcs", Context::class.java, String::class.java)
-                            val updateEs = daoClass.getDeclaredMethod("updateGlobalEntitlementServerAddress", Context::class.java, String::class.java)
-                            val setLocal = daoClass.getDeclaredMethod("setLocalAcsAddr", Context::class.java, String::class.java)
-                            val setEs = daoClass.getDeclaredMethod("setEsAddr", Context::class.java, String::class.java)
-                            updateAcs.invoke(null, context, "acs-central-cn1.mdc-prd.cn")
-                            updateEs.invoke(null, context, "es-central-cn1.mdc-prd.cn")
-                            setLocal.invoke(null, context, "acs-central-cn1.mdc-prd.cn")
-                            setEs.invoke(null, context, "https://es-central-cn1.mdc-prd.cn")
-                            val cv = android.content.ContentValues()
-                            cv.put("API_SERVER_URL", "cn-auth2.samsungosp.com.cn")
-                            context.contentResolver.update(
-                                android.net.Uri.parse("content://com.samsung.android.mdecservice.entitlementprovider/sainfo"),
-                                cv, null, null
-                            )
-                        }.onFailure { xlog(it) }
-                    }
-                    // Ensure Samsung Push Service (SPP) is started and active
-                    runCatching {
-                        val sppIntent = Intent().apply {
-                            component = ComponentName("com.sec.spp.push", "com.sec.spp.push.PushClientService")
-                        }
-                        context.startService(sppIntent)
-                    }.onFailure { xlog(it) }
-
-                    if (fixCmcPushToken) {
-                        runCatching {
-                            val sppInstalled = runCatching {
-                                context.packageManager.getPackageInfo("com.sec.spp.push", 0)
-                            }.isSuccess
-                            if (!sppInstalled) {
-                                val daoClass = classLoader.loadClass("com.samsung.android.mdecservice.entitlement.provider.dao.EntitlementProviderDao")
-                                val getPushToken = daoClass.getDeclaredMethod("getPushToken", Context::class.java)
-                                val currentToken = getPushToken.invoke(null, context) as? String
-                                if (currentToken.isNullOrEmpty()) {
-                                    val setPushInfo = daoClass.getDeclaredMethod("setPushInfo", Context::class.java, String::class.java, String::class.java)
-                                    setPushInfo.invoke(null, context, "smp-spp", "0601654ea47c88733b28e4dd16337de73ca565708951ceaddcccf31864bbff88d3a6ead706818c09dfaa5201e359ccc58680")
-                                }
+                    val userManager = context.getSystemService(UserManager::class.java)
+                    if (userManager?.isUserUnlocked == true) {
+                        Thread({
+                            if (useChinaCmcServer) {
+                                runCatching {
+                                    val daoClass = classLoader.loadClass("com.samsung.android.mdecservice.entitlement.provider.dao.EntitlementProviderDao")
+                                    val updateAcs = daoClass.getDeclaredMethod("updateSpecificDefaultAcs", Context::class.java, String::class.java)
+                                    val updateEs = daoClass.getDeclaredMethod("updateGlobalEntitlementServerAddress", Context::class.java, String::class.java)
+                                    val setLocal = daoClass.getDeclaredMethod("setLocalAcsAddr", Context::class.java, String::class.java)
+                                    val setEs = daoClass.getDeclaredMethod("setEsAddr", Context::class.java, String::class.java)
+                                    updateAcs.invoke(null, context, "acs-central-cn1.mdc-prd.cn")
+                                    updateEs.invoke(null, context, "es-central-cn1.mdc-prd.cn")
+                                    setLocal.invoke(null, context, "acs-central-cn1.mdc-prd.cn")
+                                    setEs.invoke(null, context, "https://es-central-cn1.mdc-prd.cn")
+                                    val cv = ContentValues()
+                                    cv.put("API_SERVER_URL", "cn-auth2.samsungosp.com.cn")
+                                    context.contentResolver.update(
+                                        Uri.parse("content://com.samsung.android.mdecservice.entitlementprovider/sainfo"),
+                                        cv, null, null
+                                    )
+                                }.onFailure { xlog(it) }
                             }
-                        }.onFailure { xlog(it) }
+                            runCatching {
+                                val sppIntent = Intent().apply {
+                                    component = ComponentName("com.sec.spp.push", "com.sec.spp.push.PushClientService")
+                                }
+                                context.startService(sppIntent)
+                            }.onFailure { xlog(it) }
+                        }, "OneUIX-MdecInit").start()
                     }
                     migrateCallLogsWhenUnlocked(context)
                 }.onFailure { xlog(it) }
@@ -789,13 +825,13 @@ object MdecService {
                 xposedModule.hook(method).intercept { chain ->
                     if (chain.args[0] == null) false else chain.proceed()
                 }
-            }
+            }.onFailure { xlog(it) }
 
             runCatching {
                 val clazz = classLoader.loadClass("com.samsung.android.mdeccommon.serviceconfig.ServiceConfigHelper")
                 val method = clazz.getDeclaredMethod("isMsgSyncCapabilitySupported")
                 xposedModule.hook(method).intercept { true }
-            }
+            }.onFailure { xlog(it) }
 
             runCatching {
                 val clazz = classLoader.loadClass("com.samsung.android.mdeccommon.utils.FeatureUtils")
@@ -877,7 +913,7 @@ object MdecService {
                 val clazz = classLoader.loadClass("com.samsung.android.cmcsetting.CmcSettingManager")
                 val method = clazz.getDeclaredMethod("getOwnDeviceType")
                 xposedModule.hook(method).intercept { devTypeEnum }
-            }
+            }.onFailure { xlog(it) }
         } catch (t: Throwable) {
             xlog(t)
         }

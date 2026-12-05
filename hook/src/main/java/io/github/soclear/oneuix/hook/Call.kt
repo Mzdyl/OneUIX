@@ -111,13 +111,29 @@ object Call {
     }
 
     context(xposedModule: XposedModule, param: XposedModuleInterface.PackageReadyParam)
-    fun setCallAndTextDeviceType(mdecDeviceType: Int) {
-        setCallAndTextDeviceTypeImpl(param.packageName, param.classLoader, mdecDeviceType)
+    fun setCallAndTextDeviceType(
+        mdecDeviceType: Int,
+        askSimForNonDialpadCmcCalls: Boolean = true
+    ) {
+        setCallAndTextDeviceTypeImpl(
+            param.packageName,
+            param.classLoader,
+            mdecDeviceType,
+            askSimForNonDialpadCmcCalls
+        )
     }
 
     context(xposedModule: XposedModule, param: XposedModuleInterface.SystemServerStartingParam)
-    fun setCallAndTextDeviceType(mdecDeviceType: Int) {
-        setCallAndTextDeviceTypeImpl(Package.ANDROID, param.classLoader, mdecDeviceType)
+    fun setCallAndTextDeviceType(
+        mdecDeviceType: Int,
+        askSimForNonDialpadCmcCalls: Boolean = true
+    ) {
+        setCallAndTextDeviceTypeImpl(
+            Package.ANDROID,
+            param.classLoader,
+            mdecDeviceType,
+            askSimForNonDialpadCmcCalls
+        )
     }
 
     private fun ClassLoader.findClassOrNull(name: String): Class<*>? = try {
@@ -142,50 +158,115 @@ object Call {
         }.getOrNull()
     }
 
+    private const val EXTRA_CALLBACK_ACCOUNT = "com.samsung.telecom.extra.CALL_BACK_PHONE_ACCOUNT_HANDLE"
+    private const val EXTRA_CMC_PHONE_ACCOUNT = "com.samsung.telecom.extra.CMC_PHONE_ACCOUNT"
+    private val cmcIconCache = java.util.concurrent.ConcurrentHashMap<Int, android.graphics.drawable.Icon>()
+
+    private fun createCmcBadgeIcon(slot: Int): android.graphics.drawable.Icon =
+        cmcIconCache.getOrPut(slot) {
+            runCatching {
+                val size = 96
+                val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (slot == 1) 0xFF00897B.toInt() else 0xFF1E88E5.toInt()
+                    style = android.graphics.Paint.Style.FILL
+                }
+                val simPath = android.graphics.Path().apply {
+                    moveTo(24f, 12f)
+                    lineTo(62f, 12f)
+                    lineTo(80f, 30f)
+                    lineTo(80f, 84f)
+                    lineTo(16f, 84f)
+                    lineTo(16f, 20f)
+                    close()
+                }
+                canvas.drawPath(simPath, bgPaint)
+                val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.WHITE
+                    textSize = 44f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    textAlign = android.graphics.Paint.Align.CENTER
+                }
+                val fm = textPaint.fontMetrics
+                val cy = 54f - (fm.ascent + fm.descent) / 2f
+                canvas.drawText("${slot + 1}", 48f, cy, textPaint)
+                android.graphics.drawable.Icon.createWithBitmap(bmp)
+            }.getOrElse {
+                android.graphics.drawable.Icon.createWithResource("android", android.R.drawable.stat_sys_phone_call)
+            }
+        }
+
     // 主设备 (PD) 的活跃 CMC line 由 cmc_selected_sims_on_pd 决定：
-    //   0 = 仅卡1   1 = 仅卡2   2 = 双卡
+    //   0 = 仅卡1   1 = 仅卡2   2 = 双卡   -1 = 同步瞬态（回退检查 cmc_is_dual_sim_supported_on_pd）
     // 双卡时两个槽位都要暴露，呼叫时由 CMC_EXTERNAL_CALL_SLOT 指定实际使用哪张卡。
     private fun cmcHandles(context: Context?): List<PhoneAccountHandle> {
         val component = ComponentName("com.android.phone", "com.android.services.telephony.TelephonyConnectionService")
         val userHandle = android.os.Process.myUserHandle()
+        val cr = context?.contentResolver
         val selectedSims = runCatching {
-            context?.let {
-                Settings.Global.getInt(it.contentResolver, "cmc_selected_sims_on_pd", 0)
-            } ?: 0
-        }.getOrDefault(0)
+            cr?.let { Settings.Global.getInt(it, "cmc_selected_sims_on_pd", -1) } ?: -1
+        }.getOrDefault(-1)
         val slots = when (selectedSims) {
+            0 -> listOf(0)
             1 -> listOf(1)
             2 -> listOf(0, 1)
-            else -> listOf(0)
+            else -> {
+                val dualSupported = runCatching {
+                    cr?.let { Settings.Global.getInt(it, "cmc_is_dual_sim_supported_on_pd", 0) } ?: 0
+                }.getOrDefault(0)
+                if (dualSupported == 1) listOf(0, 1) else listOf(0)
+            }
         }
         return slots.map { PhoneAccountHandle(component, "CMC_$it", userHandle) }
     }
+
+    private fun isCmcActivated(context: Context?): Boolean = runCatching {
+        context?.contentResolver?.let { Settings.Global.getInt(it, "cmc_activation", 0) == 1 } ?: false
+    }.getOrDefault(false)
 
     private fun cmcSlotOf(handle: PhoneAccountHandle): Int =
         handle.id.substringAfter("CMC_", "0").toIntOrNull() ?: 0
 
     private fun mockAccount(handle: PhoneAccountHandle): PhoneAccount {
-        val icon = android.graphics.drawable.Icon.createWithResource("android", android.R.drawable.stat_sys_phone_call)
+        val slot = cmcSlotOf(handle)
+        val icon = createCmcBadgeIcon(slot)
         val bundle = Bundle().apply {
             putBoolean("com.samsung.telecom.extra.NO_CHECK_IF_VIDEO_CAPABLE", true)
             putBoolean("com.samsung.telecom.extra.CAN_COEXIST_ACCOUNT", true)
-            putInt("com.samsung.telephony.extra.CMC_EXTERNAL_CALL_SLOT", cmcSlotOf(handle))
+            putBoolean(EXTRA_CMC_PHONE_ACCOUNT, true)
+            putInt("com.samsung.telephony.extra.CMC_EXTERNAL_CALL_SLOT", slot)
         }
-        return PhoneAccount.builder(handle, "远程设备 SIM${cmcSlotOf(handle) + 1}")
+        return PhoneAccount.builder(handle, "远程设备 SIM${slot + 1}")
             .setAddress(Uri.fromParts("tel", "", null))
             .setSubscriptionAddress(Uri.fromParts("tel", "", null))
             .setCapabilities(
                 PhoneAccount.CAPABILITY_CALL_PROVIDER or
                 32 // CAPABILITY_MULTI_USER
             )
-            .setHighlightColor(-16743937)
-            .setShortDescription("CMC")
+            .setHighlightColor(if (slot == 1) 0xFF00897B.toInt() else -16743937)
+            .setShortDescription("远程设备 SIM${slot + 1}")
             .setSupportedUriSchemes(listOf("tel", "voicemail"))
             .setExtras(bundle)
             .setIcon(icon)
             .build()
     }
 
+    @Suppress("DEPRECATION")
+    private fun extractHandleFromBundle(bundle: Bundle?, cmcOnly: Boolean): PhoneAccountHandle? {
+        if (bundle == null) return null
+        val direct = bundle.getParcelable<PhoneAccountHandle>("android.telecom.extra.PHONE_ACCOUNT_HANDLE")
+        if (direct != null && (!cmcOnly || direct.id?.contains("CMC") == true)) return direct
+        val callback = bundle.getParcelable<PhoneAccountHandle>(EXTRA_CALLBACK_ACCOUNT)
+        if (callback != null && (!cmcOnly || callback.id?.contains("CMC") == true)) return callback
+        val nested = bundle.getBundle(android.telecom.TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS)
+        if (nested != null && nested !== bundle) {
+            return extractHandleFromBundle(nested, cmcOnly)
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
     private fun getCmcHandleFromCall(call: Any?): PhoneAccountHandle? {
         if (call == null) return null
         val target = runCatching { call.reflect.callAs<PhoneAccountHandle>("getTargetPhoneAccount") }.getOrNull()
@@ -202,27 +283,54 @@ object Call {
             }.getOrNull()
         if (remote?.id?.contains("CMC") == true) return remote
 
-        val extras = runCatching { call.reflect.callAs<Bundle>("getIntentExtras") }.getOrNull()
+        val intentExtras = runCatching { call.reflect.callAs<Bundle>("getIntentExtras") }.getOrNull()
             ?: runCatching {
                 val f = call.javaClass.getDeclaredField("mIntentExtras").apply { isAccessible = true }
                 f.get(call) as? Bundle
             }.getOrNull()
-        val extraHandle = extras?.getParcelable<PhoneAccountHandle>("android.telecom.extra.PHONE_ACCOUNT_HANDLE")
-        if (extraHandle?.id?.contains("CMC") == true) return extraHandle
+        extractHandleFromBundle(intentExtras, cmcOnly = true)?.let { return it }
+
+        val callExtras = runCatching { call.reflect.callAs<Bundle>("getExtras") }.getOrNull()
+        extractHandleFromBundle(callExtras, cmcOnly = true)?.let { return it }
 
         val intent = runCatching {
             val f = call.javaClass.getDeclaredField("mOriginalCallIntent").apply { isAccessible = true }
             f.get(call) as? Intent
         }.getOrNull()
         val intentAccount = intent?.getParcelableExtra<PhoneAccountHandle>("android.telecom.extra.PHONE_ACCOUNT_HANDLE")
+            ?: intent?.getParcelableExtra<PhoneAccountHandle>(EXTRA_CALLBACK_ACCOUNT)
         if (intentAccount?.id?.contains("CMC") == true) return intentAccount
+        extractHandleFromBundle(intent?.extras, cmcOnly = true)?.let { return it }
 
         return null
     }
 
+    @Suppress("DEPRECATION")
+    private fun hasExplicitAccountHandle(call: Any?): Boolean {
+        if (call == null) return false
+        val intentExtras = runCatching { call.reflect.callAs<Bundle>("getIntentExtras") }.getOrNull()
+        if (extractHandleFromBundle(intentExtras, cmcOnly = false) != null) return true
+        val callExtras = runCatching { call.reflect.callAs<Bundle>("getExtras") }.getOrNull()
+        if (extractHandleFromBundle(callExtras, cmcOnly = false) != null) return true
+        val intent = runCatching {
+            val f = call.javaClass.getDeclaredField("mOriginalCallIntent").apply { isAccessible = true }
+            f.get(call) as? Intent
+        }.getOrNull()
+        if (intent?.getParcelableExtra<PhoneAccountHandle>("android.telecom.extra.PHONE_ACCOUNT_HANDLE") != null ||
+            intent?.getParcelableExtra<PhoneAccountHandle>(EXTRA_CALLBACK_ACCOUNT) != null
+        ) return true
+        return extractHandleFromBundle(intent?.extras, cmcOnly = false) != null
+    }
+
     context(xposedModule: XposedModule)
-    private fun setCallAndTextDeviceTypeImpl(packageName: String, classLoader: ClassLoader, mdecDeviceType: Int) {
+    private fun setCallAndTextDeviceTypeImpl(
+        packageName: String,
+        classLoader: ClassLoader,
+        mdecDeviceType: Int,
+        askSimForNonDialpadCmcCalls: Boolean = true
+    ) {
         if (packageName != Package.DIALER &&
+            packageName != Package.CONTACTS &&
             packageName != Package.INCALLUI &&
             packageName != Package.PHONE &&
             packageName != Package.ANDROID &&
@@ -271,6 +379,31 @@ object Call {
                     }
             } catch (t: Throwable) {
                 logError("setCallAndTextDeviceType: TelecomManager.getPhoneAccount failed", t)
+            }
+
+            // 1.5 在拨号盘与联系人中补齐未接远程来电回拨句柄（CALL_BACK_PHONE_ACCOUNT_HANDLE -> PHONE_ACCOUNT_HANDLE）
+            if (packageName == Package.DIALER || packageName == Package.CONTACTS) {
+                runCatching {
+                    val telecomManagerClass = classLoader.findClassOrNull("android.telecom.TelecomManager")
+                    telecomManagerClass?.declaredMethods
+                        ?.filter { it.name == "placeCall" && it.parameterTypes.size == 2 }
+                        ?.forEach { method ->
+                            xposedModule.hook(method).intercept { chain ->
+                                val extras = chain.args.getOrNull(1) as? Bundle
+                                if (extras != null) {
+                                    @Suppress("DEPRECATION")
+                                    val direct = extras.getParcelable<PhoneAccountHandle>("android.telecom.extra.PHONE_ACCOUNT_HANDLE")
+                                    if (direct == null) {
+                                        val cbCmc = extractHandleFromBundle(extras, cmcOnly = true)
+                                        if (cbCmc != null) {
+                                            extras.putParcelable("android.telecom.extra.PHONE_ACCOUNT_HANDLE", cbCmc)
+                                        }
+                                    }
+                                }
+                                chain.proceed()
+                            }
+                        }
+                }.onFailure { logError("setCallAndTextDeviceType: TelecomManager.placeCall failed", it) }
             }
 
             // 2. 仅在拨号盘进程中使用 DexKit 动态匹配并放行底部跨设备切换栏
@@ -332,9 +465,20 @@ object Call {
                                     }
                                 }.firstOrNull()
                                 val qMethodName = qMethodData?.name ?: "q"
+                                val isCurrentCmcMethodName = bridge.findMethod {
+                                    matcher {
+                                        declaredClass(cmcToggleClassData.name)
+                                        returnType("boolean")
+                                        paramCount(0)
+                                        usingNumbers(10)
+                                    }
+                                }.firstOrNull()?.name ?: "k"
 
                                 for (m in cmcClass.declaredMethods) {
-                                    if (m.name != "k" && m.returnType == java.lang.Boolean.TYPE && m.parameterTypes.isEmpty()) {
+                                    if (m.name != isCurrentCmcMethodName &&
+                                        m.returnType == java.lang.Boolean.TYPE &&
+                                        m.parameterTypes.isEmpty()
+                                    ) {
                                         xposedModule.hook(m).intercept { chain ->
                                             if (m.name == qMethodName) {
                                                 try {
@@ -397,6 +541,103 @@ object Call {
                                         } else {
                                             currentResult
                                         }
+                                    }
+                                }
+
+                                // 2.3.1 长按拨号盘底部切换胶囊弹出直选菜单，避免单向盲点循环 3 次
+                                val changeVisMethod = bridge.findMethod {
+                                    matcher {
+                                        declaredClass(helperClassData.name)
+                                        usingStrings("changeVisibility : ")
+                                    }
+                                }.firstOrNull()?.getMethodInstance(classLoader)
+
+                                if (changeVisMethod != null && cmcClass != null) {
+                                    xposedModule.hook(changeVisMethod).intercept { chain ->
+                                        val res = chain.proceed()
+                                        runCatching {
+                                            val helperObj = chain.thisObject
+                                            val toggleView = helperClass.declaredFields
+                                                .filter { !Modifier.isStatic(it.modifiers) }
+                                                .mapNotNull { f ->
+                                                    runCatching {
+                                                        f.isAccessible = true
+                                                        f.get(helperObj) as? android.view.View
+                                                    }.getOrNull()
+                                                }
+                                                .firstOrNull { it.isClickable || it.hasOnClickListeners() }
+                                                ?: helperClass.declaredFields
+                                                    .filter { !Modifier.isStatic(it.modifiers) }
+                                                    .mapNotNull { f ->
+                                                        runCatching {
+                                                            f.isAccessible = true
+                                                            f.get(helperObj) as? android.view.View
+                                                        }.getOrNull()
+                                                    }
+                                                    .firstOrNull()
+
+                                            val toggleObj = helperClass.declaredFields
+                                                .filter { !Modifier.isStatic(it.modifiers) }
+                                                .mapNotNull { f ->
+                                                    runCatching {
+                                                        f.isAccessible = true
+                                                        f.get(helperObj)
+                                                    }.getOrNull()
+                                                }
+                                                .firstOrNull { cmcClass.isInstance(it) }
+
+                                            if (toggleView != null && toggleObj != null) {
+                                                val tagKey = 0x534D4301
+                                                if (toggleView.getTag(tagKey) != true) {
+                                                    toggleView.setTag(tagKey, true)
+                                                    toggleView.isLongClickable = true
+                                                    toggleView.setOnLongClickListener { v ->
+                                                        runCatching {
+                                                            val ctx = v.context
+                                                            val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+                                                            val handles = tm?.callCapablePhoneAccounts.orEmpty()
+                                                            if (handles.size < 2) return@setOnLongClickListener false
+
+                                                            var curIdx = -1
+                                                            var listSize = handles.size
+                                                            for (f in toggleObj.javaClass.declaredFields) {
+                                                                if (Modifier.isStatic(f.modifiers)) continue
+                                                                f.isAccessible = true
+                                                                val value = f.get(toggleObj)
+                                                                if (value is List<*> && value.size >= 2) {
+                                                                    listSize = value.size
+                                                                } else if (f.type == java.lang.Integer.TYPE) {
+                                                                    val n = value as? Int ?: -1
+                                                                    if (n in 0 until listSize && curIdx == -1) {
+                                                                        curIdx = n
+                                                                    }
+                                                                }
+                                                            }
+                                                            val popup = android.widget.PopupMenu(ctx, v)
+                                                            handles.forEachIndexed { idx, h ->
+                                                                val label = runCatching {
+                                                                    tm?.getPhoneAccount(h)?.label?.toString()
+                                                                }.getOrNull()?.takeIf { it.isNotBlank() } ?: h.id
+                                                                popup.menu.add(0, idx, idx, label)
+                                                            }
+                                                            popup.setOnMenuItemClickListener { item ->
+                                                                val targetIdx = item.itemId
+                                                                val steps = if (curIdx in 0 until handles.size) {
+                                                                    (targetIdx - curIdx + handles.size) % handles.size
+                                                                } else {
+                                                                    1
+                                                                }
+                                                                repeat(steps) { v.performClick() }
+                                                                true
+                                                            }
+                                                            popup.show()
+                                                            true
+                                                        }.getOrDefault(false)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        res
                                     }
                                 }
                             }
@@ -716,6 +957,29 @@ object Call {
                             }
 
                         registrarClass.declaredMethods
+                            .filter { it.name == "getAllPhoneAccounts" || it.name == "getAllPhoneAccountsOfUser" }
+                            .forEach { m ->
+                                xposedModule.hook(m).intercept { chain ->
+                                    val result = chain.proceed()
+                                    val list = (result as? List<*>) ?: return@intercept result
+                                    val ctx = resolveContext(chain.thisObject)
+                                    if (!isCmcActivated(ctx)) return@intercept result
+                                    if (list.isNotEmpty() && list.first() is PhoneAccountHandle) {
+                                        val handles = list.filterIsInstance<PhoneAccountHandle>()
+                                        val missing = cmcAccounts(chain.thisObject)
+                                            .filter { h -> handles.none { it.id == h.id } }
+                                        if (missing.isNotEmpty()) ArrayList(handles).apply { addAll(missing) } else list
+                                    } else {
+                                        val accounts = list.filterIsInstance<PhoneAccount>()
+                                        val missing = cmcAccounts(chain.thisObject)
+                                            .filter { h -> accounts.none { it.accountHandle?.id == h.id } }
+                                            .map { mockAccount(it) }
+                                        if (missing.isNotEmpty()) ArrayList(accounts).apply { addAll(missing) } else list
+                                    }
+                                }
+                            }
+
+                        registrarClass.declaredMethods
                             .filter { it.name == "getPhoneAccount" || it.name == "getPhoneAccountUnchecked" }
                             .forEach { m ->
                                 xposedModule.hook(m).intercept { chain ->
@@ -744,12 +1008,63 @@ object Call {
                                     val handleArg = chain.args.filterIsInstance<PhoneAccountHandle>().firstOrNull()
                                     val cmc = listOfNotNull(handleArg, callInitHandle).firstOrNull { it.id?.contains("CMC") == true }
                                     if (cmc != null) {
-                                        CompletableFuture.completedFuture(listOf(cmc))
-                                    } else {
-                                        chain.proceed()
+                                        return@intercept CompletableFuture.completedFuture(listOf(cmc))
                                     }
+
+                                    val ctx = resolveContext(chain.thisObject)
+                                    val explicitLocal = handleArg != null || hasExplicitAccountHandle(callObj)
+                                    val isEmergency = runCatching {
+                                        callObj?.reflect?.callAs<Boolean>("isEmergencyCall") == true
+                                    }.getOrDefault(false)
+                                    val isSelfManaged = runCatching {
+                                        callObj?.reflect?.callAs<Boolean>("isSelfManaged") == true
+                                    }.getOrDefault(false)
+                                    val scheme = runCatching {
+                                        callObj?.reflect?.callAs<Uri>("getHandle")?.scheme
+                                    }.getOrNull()
+
+                                    val result = chain.proceed()
+                                    if (askSimForNonDialpadCmcCalls &&
+                                        !explicitLocal &&
+                                        !isEmergency &&
+                                        !isSelfManaged &&
+                                        (scheme == null || scheme == "tel") &&
+                                        isCmcActivated(ctx) &&
+                                        result is CompletableFuture<*>
+                                    ) {
+                                        val extraCmc = cmcAccounts(chain.thisObject)
+                                        if (extraCmc.isNotEmpty()) {
+                                            return@intercept result.thenApply { rawList ->
+                                                val list = (rawList as? List<*>)?.filterIsInstance<PhoneAccountHandle>()
+                                                    ?: return@thenApply rawList
+                                                val missing = extraCmc.filter { h -> list.none { it.id == h.id } }
+                                                if (missing.isNotEmpty()) ArrayList(list).apply { addAll(missing) } else list
+                                            }
+                                        }
+                                    }
+                                    result
                                 }
                             }
+
+                        val multiSimListenerClass = classLoader.findClassOrNull(
+                            "com.samsung.server.telecom.advancedcall.multisim.SamsungMultiSimPhoneAccountHandleListener"
+                        )
+                        if (askSimForNonDialpadCmcCalls && multiSimListenerClass != null) {
+                            multiSimListenerClass.declaredMethods
+                                .filter { it.name == "useDefaultPhoneAccountHandle" || it.name == "usePhoneAccountHandle" }
+                                .forEach { m ->
+                                    xposedModule.hook(m).intercept { chain ->
+                                        val extras = chain.args.filterIsInstance<Bundle>().firstOrNull()
+                                        val hasExplicit = extractHandleFromBundle(extras, cmcOnly = false) != null
+                                        val ctx = resolveContext(chain.thisObject)
+                                        if (!hasExplicit && isCmcActivated(ctx)) {
+                                            false
+                                        } else {
+                                            chain.proceed()
+                                        }
+                                    }
+                                }
+                        }
 
                         callsManagerClass.declaredMethods
                             .filter { it.name == "constructPossiblePhoneAccounts" }
@@ -861,10 +1176,13 @@ object Call {
                                     val cmcHandleInCall = getCmcHandleFromCall(chain.thisObject)
                                     val result = chain.proceed()
                                     if (cmcHandleInCall != null) {
+                                        val slot = cmcSlotOf(cmcHandleInCall)
                                         val extras = (result as? Bundle) ?: Bundle()
                                         extras.putInt("com.samsung.telephony.extra.CMC_TYPE", 2)
+                                        extras.putInt("com.samsung.telephony.extra.CMC_EXTERNAL_CALL_SLOT", slot)
                                         val oemExtras = extras.getBundle("android.telephony.ims.extra.OEM_EXTRAS") ?: Bundle()
                                         oemExtras.putInt("com.samsung.telephony.extra.CMC_TYPE", 2)
+                                        oemExtras.putInt("com.samsung.telephony.extra.CMC_EXTERNAL_CALL_SLOT", slot)
                                         extras.putBundle("android.telephony.ims.extra.OEM_EXTRAS", oemExtras)
                                         extras
                                     } else {
