@@ -161,6 +161,235 @@ object Call {
     private const val EXTRA_CALLBACK_ACCOUNT = "com.samsung.telecom.extra.CALL_BACK_PHONE_ACCOUNT_HANDLE"
     private const val EXTRA_CMC_PHONE_ACCOUNT = "com.samsung.telecom.extra.CMC_PHONE_ACCOUNT"
     private val cmcIconCache = java.util.concurrent.ConcurrentHashMap<Int, android.graphics.drawable.Icon>()
+    @Volatile private var foregroundActivityRef: java.lang.ref.WeakReference<android.app.Activity>? = null
+    @Volatile private var activeSimPickerRef: java.lang.ref.WeakReference<android.app.AlertDialog>? = null
+    private val activityTrackerInstalled = AtomicBoolean(false)
+
+    private fun unwrapActivity(context: Context?): android.app.Activity? {
+        var ctx = context
+        while (ctx is android.content.ContextWrapper) {
+            if (ctx is android.app.Activity) return ctx
+            ctx = ctx.baseContext
+        }
+        return null
+    }
+
+    private fun installActivityTracker(context: Context) {
+        if (!activityTrackerInstalled.compareAndSet(false, true)) return
+        val app = (context.applicationContext as? android.app.Application)
+            ?: (context as? android.app.Application)
+            ?: return
+        app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityStarted(activity: android.app.Activity) {
+                foregroundActivityRef = java.lang.ref.WeakReference(activity)
+            }
+            override fun onActivityResumed(activity: android.app.Activity) {
+                foregroundActivityRef = java.lang.ref.WeakReference(activity)
+            }
+            override fun onActivityPaused(activity: android.app.Activity) {}
+            override fun onActivityStopped(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {
+                if (foregroundActivityRef?.get() === activity) {
+                    foregroundActivityRef = null
+                }
+                val dialog = activeSimPickerRef?.get()
+                if (dialog != null && unwrapActivity(dialog.context) === activity) {
+                    runCatching { dialog.dismiss() }
+                    activeSimPickerRef = null
+                }
+            }
+        })
+    }
+
+    private fun findForegroundActivity(): android.app.Activity? {
+        foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }?.let { return it }
+        return runCatching {
+            val activityThreadClass = Class.forName("android.app.ActivityThread")
+            val thread = activityThreadClass.getMethod("currentActivityThread").invoke(null) ?: return null
+            val activitiesField = activityThreadClass.getDeclaredField("mActivities").apply { isAccessible = true }
+            val activities = activitiesField.get(thread) as? Map<*, *> ?: return null
+            for (record in activities.values) {
+                if (record == null) continue
+                val paused = runCatching {
+                    record.javaClass.getDeclaredField("paused").apply { isAccessible = true }.getBoolean(record)
+                }.getOrDefault(true)
+                if (paused) continue
+                val act = runCatching {
+                    record.javaClass.getDeclaredField("activity").apply { isAccessible = true }.get(record) as? android.app.Activity
+                }.getOrNull()
+                if (act != null && !act.isFinishing && !act.isDestroyed) {
+                    return act
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private data class SimPickerItem(
+        val handle: PhoneAccountHandle,
+        val title: String,
+        val subtitle: String,
+        val icon: android.graphics.drawable.Drawable?,
+        val tintColor: Int?,
+    )
+
+    private fun showInstantSimPickerDialog(
+        activity: android.app.Activity,
+        tm: android.telecom.TelecomManager,
+        handles: List<PhoneAccountHandle>,
+        onSelected: (PhoneAccountHandle) -> Unit,
+    ) {
+        val showBlock = Runnable {
+            if (activity.isFinishing || activity.isDestroyed) return@Runnable
+            val existing = activeSimPickerRef?.get()
+            if (existing?.isShowing == true) {
+                if (unwrapActivity(existing.context) === activity) {
+                    // 弹窗已在当前界面显示，忽略重复连点，避免误关闭或堆叠
+                    return@Runnable
+                }
+                runCatching { existing.dismiss() }
+                activeSimPickerRef = null
+            }
+
+            val isZh = java.util.Locale.getDefault().language == "zh"
+            val items = handles.map { h ->
+                val isCmc = h.id?.contains("CMC") == true
+                val account = runCatching { tm.getPhoneAccount(h) }.getOrNull()
+                val slot = cmcSlotOf(h)
+                val title = account?.label?.toString()?.takeIf { it.isNotBlank() }
+                    ?: if (isCmc) {
+                        if (isZh) "远程设备 SIM${slot + 1}" else "Remote SIM ${slot + 1}"
+                    } else {
+                        h.id
+                    }
+                val addrNum = account?.address?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+                val subtitle = if (isCmc) {
+                    if (isZh) "跨设备远程呼叫 · 卡 ${slot + 1}" else "Cross-device call · SIM ${slot + 1}"
+                } else {
+                    addrNum ?: if (isZh) "本机 SIM 卡" else "This device"
+                }
+                val icon = runCatching {
+                    if (isCmc) {
+                        createCmcBadgeIcon(slot).loadDrawable(activity)
+                    } else {
+                        account?.icon?.loadDrawable(activity)?.mutate()
+                    }
+                }.getOrNull()
+                val tint = if (isCmc) null else account?.highlightColor?.takeIf { it != 0 }
+                SimPickerItem(h, title, subtitle, icon, tint)
+            }
+
+            val density = activity.resources.displayMetrics.density
+            val padH = (22f * density).toInt()
+            val padV = (14f * density).toInt()
+            val iconSize = (32f * density).toInt()
+            val iconGap = (16f * density).toInt()
+            val subTop = (2f * density).toInt()
+
+            val adapter = object : android.widget.BaseAdapter() {
+                override fun getCount(): Int = items.size
+                override fun getItem(position: Int): Any = items[position]
+                override fun getItemId(position: Int): Long = position.toLong()
+                override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                    val item = items[position]
+                    val ctx = parent.context
+                    val ta = ctx.obtainStyledAttributes(
+                        intArrayOf(android.R.attr.textColorPrimary, android.R.attr.textColorSecondary)
+                    )
+                    val primaryColor = ta.getColor(0, android.graphics.Color.BLACK)
+                    val secondaryColor = ta.getColor(1, android.graphics.Color.GRAY)
+                    ta.recycle()
+
+                    val row = android.widget.LinearLayout(ctx).apply {
+                        orientation = android.widget.LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        setPadding(padH, padV, padH, padV)
+                    }
+
+                    val iv = android.widget.ImageView(ctx).apply {
+                        layoutParams = android.widget.LinearLayout.LayoutParams(iconSize, iconSize)
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        if (item.icon != null) {
+                            setImageDrawable(item.icon)
+                            if (item.tintColor != null) {
+                                setColorFilter(item.tintColor)
+                            }
+                        } else {
+                            setImageResource(android.R.drawable.stat_sys_phone_call)
+                            setColorFilter(primaryColor)
+                        }
+                    }
+                    row.addView(iv)
+
+                    val textCol = android.widget.LinearLayout(ctx).apply {
+                        orientation = android.widget.LinearLayout.VERTICAL
+                        layoutParams = android.widget.LinearLayout.LayoutParams(
+                            0,
+                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f
+                        ).apply { marginStart = iconGap }
+                    }
+                    val titleTv = android.widget.TextView(ctx).apply {
+                        text = item.title
+                        textSize = 16f
+                        setTextColor(primaryColor)
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
+                    val subTv = android.widget.TextView(ctx).apply {
+                        text = item.subtitle
+                        textSize = 13f
+                        setTextColor(secondaryColor)
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, subTop, 0, 0)
+                    }
+                    textCol.addView(titleTv)
+                    textCol.addView(subTv)
+                    row.addView(textCol)
+                    return row
+                }
+            }
+
+            runCatching {
+                val dialog = android.app.AlertDialog.Builder(
+                    activity,
+                    android.R.style.Theme_DeviceDefault_Dialog_Alert
+                )
+                    .setTitle(if (isZh) "选择通话 SIM 卡" else "Select SIM for call")
+                    .setAdapter(adapter) { d, which ->
+                        d.dismiss()
+                        activeSimPickerRef = null
+                        if (which in items.indices) {
+                            onSelected(items[which].handle)
+                        }
+                    }
+                    .setNegativeButton(android.R.string.cancel) { d, _ ->
+                        d.dismiss()
+                        activeSimPickerRef = null
+                    }
+                    .setOnDismissListener {
+                        if (activeSimPickerRef?.get() === it) {
+                            activeSimPickerRef = null
+                        }
+                    }
+                    .create()
+                dialog.window?.setGravity(android.view.Gravity.BOTTOM)
+                dialog.show()
+                activeSimPickerRef = java.lang.ref.WeakReference(dialog)
+            }.onFailure {
+                activeSimPickerRef = null
+            }
+        }
+
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            showBlock.run()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post(showBlock)
+        }
+    }
 
     private fun createCmcBadgeIcon(slot: Int): android.graphics.drawable.Icon =
         cmcIconCache.getOrPut(slot) {
@@ -237,7 +466,9 @@ object Call {
             putBoolean(EXTRA_CMC_PHONE_ACCOUNT, true)
             putInt("com.samsung.telephony.extra.CMC_EXTERNAL_CALL_SLOT", slot)
         }
-        return PhoneAccount.builder(handle, "远程设备 SIM${slot + 1}")
+        val isZh = java.util.Locale.getDefault().language == "zh"
+        val label = if (isZh) "远程设备 SIM${slot + 1}" else "Remote SIM ${slot + 1}"
+        return PhoneAccount.builder(handle, label)
             .setAddress(Uri.fromParts("tel", "", null))
             .setSubscriptionAddress(Uri.fromParts("tel", "", null))
             .setCapabilities(
@@ -245,7 +476,7 @@ object Call {
                 32 // CAPABILITY_MULTI_USER
             )
             .setHighlightColor(if (slot == 1) 0xFF00897B.toInt() else -16743937)
-            .setShortDescription("远程设备 SIM${slot + 1}")
+            .setShortDescription(label)
             .setSupportedUriSchemes(listOf("tel", "voicemail"))
             .setExtras(bundle)
             .setIcon(icon)
@@ -381,14 +612,22 @@ object Call {
                 logError("setCallAndTextDeviceType: TelecomManager.getPhoneAccount failed", t)
             }
 
-            // 1.5 在拨号盘与联系人中补齐未接远程来电回拨句柄（CALL_BACK_PHONE_ACCOUNT_HANDLE -> PHONE_ACCOUNT_HANDLE）
+            // 1.5 在拨号盘与联系人中：
+            //   (a) 补齐未接远程来电回拨句柄（CALL_BACK_PHONE_ACCOUNT_HANDLE -> PHONE_ACCOUNT_HANDLE）
+            //   (b) 当未指定呼出 SIM 卡（如联系人详情/通话记录直接点拨号）时，直接在当前前台 Activity 内瞬时弹出选卡框，
+            //       选中后携带明确 PHONE_ACCOUNT_HANDLE 进入 Telecom，彻底绕过系统 SELECT_PHONE_ACCOUNT 2.5-5s 锁卡顿与抢焦取消。
             if (packageName == Package.DIALER || packageName == Package.CONTACTS) {
+                afterAttach {
+                    installActivityTracker(this)
+                }
+
                 runCatching {
                     val telecomManagerClass = classLoader.findClassOrNull("android.telecom.TelecomManager")
                     telecomManagerClass?.declaredMethods
                         ?.filter { it.name == "placeCall" && it.parameterTypes.size == 2 }
                         ?.forEach { method ->
                             xposedModule.hook(method).intercept { chain ->
+                                val address = chain.args.getOrNull(0) as? Uri
                                 val extras = chain.args.getOrNull(1) as? Bundle
                                 if (extras != null) {
                                     @Suppress("DEPRECATION")
@@ -400,10 +639,105 @@ object Call {
                                         }
                                     }
                                 }
+
+                                if (askSimForNonDialpadCmcCalls &&
+                                    address != null &&
+                                    address.scheme.equals("tel", ignoreCase = true) &&
+                                    !address.schemeSpecificPart.isNullOrBlank() &&
+                                    extractHandleFromBundle(extras, cmcOnly = false) == null
+                                ) {
+                                    val ctx = resolveContext(chain.thisObject)
+                                    val isEmergency = runCatching {
+                                        ctx?.getSystemService(android.telephony.TelephonyManager::class.java)
+                                            ?.isEmergencyNumber(address.schemeSpecificPart) == true
+                                    }.getOrDefault(false)
+                                    val tm = chain.thisObject as? android.telecom.TelecomManager
+                                    if (!isEmergency && tm != null && isCmcActivated(ctx)) {
+                                        val handles = runCatching { tm.callCapablePhoneAccounts }.getOrNull().orEmpty()
+                                        if (handles.size >= 2 && handles.any { it.id?.contains("CMC") == true }) {
+                                            val activity = unwrapActivity(ctx)?.takeIf { !it.isFinishing && !it.isDestroyed }
+                                                ?: findForegroundActivity()
+                                            if (activity != null) {
+                                                val savedExtras = extras?.let { Bundle(it) } ?: Bundle()
+                                                showInstantSimPickerDialog(activity, tm, handles) { chosen ->
+                                                    savedExtras.putParcelable("android.telecom.extra.PHONE_ACCOUNT_HANDLE", chosen)
+                                                    tm.placeCall(address, savedExtras)
+                                                }
+                                                return@intercept null
+                                            }
+                                        }
+                                    }
+                                }
                                 chain.proceed()
                             }
                         }
                 }.onFailure { logError("setCallAndTextDeviceType: TelecomManager.placeCall failed", it) }
+
+                runCatching {
+                    android.app.Activity::class.java.declaredMethods
+                        .filter {
+                            it.name == "startActivityForResult" &&
+                                it.parameterTypes.size == 3 &&
+                                it.parameterTypes[0] == Intent::class.java &&
+                                it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                                it.parameterTypes[2] == Bundle::class.java
+                        }
+                        .forEach { method ->
+                            xposedModule.hook(method).intercept { chain ->
+                                val intent = chain.args.getOrNull(0) as? Intent ?: return@intercept chain.proceed()
+                                val action = intent.action
+                                if (action != Intent.ACTION_CALL && action != "android.intent.action.CALL_PRIVILEGED") {
+                                    return@intercept chain.proceed()
+                                }
+                                val uri = intent.data
+                                if (uri == null || !uri.scheme.equals("tel", ignoreCase = true) || uri.schemeSpecificPart.isNullOrBlank()) {
+                                    return@intercept chain.proceed()
+                                }
+
+                                @Suppress("DEPRECATION")
+                                val direct = intent.getParcelableExtra<PhoneAccountHandle>("android.telecom.extra.PHONE_ACCOUNT_HANDLE")
+                                if (direct == null) {
+                                    @Suppress("DEPRECATION")
+                                    val cbCmc = intent.getParcelableExtra<PhoneAccountHandle>(EXTRA_CALLBACK_ACCOUNT)
+                                        ?.takeIf { it.id?.contains("CMC") == true }
+                                        ?: extractHandleFromBundle(intent.extras, cmcOnly = true)
+                                    if (cbCmc != null) {
+                                        intent.putExtra("android.telecom.extra.PHONE_ACCOUNT_HANDLE", cbCmc)
+                                        return@intercept chain.proceed()
+                                    }
+                                } else {
+                                    return@intercept chain.proceed()
+                                }
+
+                                if (askSimForNonDialpadCmcCalls &&
+                                    extractHandleFromBundle(intent.extras, cmcOnly = false) == null
+                                ) {
+                                    val activity = chain.thisObject as? android.app.Activity
+                                    if (activity != null && !activity.isFinishing && !activity.isDestroyed && isCmcActivated(activity)) {
+                                        val isEmergency = runCatching {
+                                            activity.getSystemService(android.telephony.TelephonyManager::class.java)
+                                                ?.isEmergencyNumber(uri.schemeSpecificPart) == true
+                                        }.getOrDefault(false)
+                                        val tm = activity.getSystemService(android.telecom.TelecomManager::class.java)
+                                        if (!isEmergency && tm != null) {
+                                            val handles = runCatching { tm.callCapablePhoneAccounts }.getOrNull().orEmpty()
+                                            if (handles.size >= 2 && handles.any { it.id?.contains("CMC") == true }) {
+                                                val newIntent = Intent(intent)
+                                                val reqCode = chain.args.getOrNull(1) as? Int ?: -1
+                                                val savedOptions = (chain.args.getOrNull(2) as? Bundle)?.let { Bundle(it) }
+                                                showInstantSimPickerDialog(activity, tm, handles) { chosen ->
+                                                    newIntent.putExtra("android.telecom.extra.PHONE_ACCOUNT_HANDLE", chosen)
+                                                    activity.startActivityForResult(newIntent, reqCode, savedOptions)
+                                                }
+                                                return@intercept null
+                                            }
+                                        }
+                                    }
+                                }
+                                chain.proceed()
+                            }
+                        }
+                }.onFailure { logError("setCallAndTextDeviceType: Activity.startActivityForResult failed", it) }
             }
 
             // 2. 仅在拨号盘进程中使用 DexKit 动态匹配并放行底部跨设备切换栏

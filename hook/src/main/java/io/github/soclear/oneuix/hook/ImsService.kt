@@ -26,6 +26,8 @@ object ImsService {
     @Volatile private var latestKeepaliveAlarmId: Int? = null
     @Volatile private var resipMiscHandlerRef: WeakReference<Any>? = null
     @Volatile private var isSipRelayingOverVirtualLan: Boolean = false
+    @Volatile private var configuredVirtualLanPeerIp: String = ""
+    @Volatile private var relaySwitchTrigger: ((String) -> Unit)? = null
 
     context(xposedModule: XposedModule, param: XposedModuleInterface.PackageReadyParam)
     fun handleHooks(
@@ -42,6 +44,7 @@ object ImsService {
         if (proc != null && proc != Package.IMS_SERVICE) return
         val classLoader = param.classLoader
         imsClassLoader = classLoader
+        configuredVirtualLanPeerIp = virtualLanPeerIp
 
         val isChina = useChinaCmcServer || try {
             val sysProp = Class.forName("android.os.SystemProperties")
@@ -714,6 +717,88 @@ object ImsService {
                         CmcSipRelay.probeAsync(peerIp, 15061)
                     }
 
+                    // 冷启动 / ZeroTier 网卡就绪后快速切入主设备 SIP-TLS 中继（不打断进行中的通话）
+                    runCatching {
+                        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                        val registryClass = classLoader.loadClass("com.sec.internal.ims.registry.ImsRegistry")
+                        val slotBasedConfigClass = classLoader.loadClass("com.sec.internal.ims.core.SlotBasedConfig")
+                        val getInstance = slotBasedConfigClass.getDeclaredMethod("getInstance", Int::class.javaPrimitiveType)
+                        var pendingVpnCheck: Runnable? = null
+
+                        fun maybeSwitchCmcSdToRelay(reason: String) {
+                            if (isSipRelayingOverVirtualLan) return
+                            if (!hasVirtualLanInterface()) return
+                            val peerIp = getPeerVirtualLanIp(virtualLanPeerIp) ?: return
+                            CmcSipRelay.probeAsync(peerIp, 18000) { reachable ->
+                                if (!reachable) return@probeAsync
+                                mainHandler.post {
+                                    if (isSipRelayingOverVirtualLan) return@post
+                                    runCatching {
+                                        val smm = runCatching {
+                                            registryClass.getDeclaredMethod("getServiceModuleManager").invoke(null)
+                                        }.getOrNull()
+                                        val vsm = runCatching { smm?.reflect?.call("getVolteServiceModule") }.getOrNull()
+                                        val activeSessions = runCatching {
+                                            vsm?.reflect?.call("getSessionCount") as? Int
+                                        }.getOrNull() ?: 0
+                                        if (activeSessions > 0) return@post
+
+                                        val slot = getInstance.invoke(null, 0)
+                                        @Suppress("UNCHECKED_CAST")
+                                        val tasks = slot?.reflect?.call("getRegistrationTasks") as? List<Any> ?: return@runCatching
+                                        val sdTasks = tasks.filter { task ->
+                                            val profile = runCatching { task.reflect.call("getProfile") }.getOrNull()
+                                            val cmcType = runCatching { profile?.reflect?.call("getCmcType") as? Int }.getOrNull() ?: 0
+                                            cmcType == 2
+                                        }
+                                        val regMgr = getRegistrationManagerSafe(registryClass) ?: return@runCatching
+                                        for (task in sdTasks) {
+                                            val stateStr = runCatching { task.reflect.call("getState")?.toString() }.getOrNull() ?: ""
+                                            if (stateStr != "REGISTERED") {
+                                                regMgr.reflect.call("requestTryRegister", 0)
+                                                xlog("OneUIX: ZeroTier relay $peerIp:18000 ready ($reason), requesting SamsungCMC_SD register")
+                                            } else if (!isSipRelayingOverVirtualLan) {
+                                                xlog("OneUIX: ZeroTier relay $peerIp:18000 ready ($reason), switching SamsungCMC_SD onto PD relay")
+                                                runCatching {
+                                                    regMgr.reflect.call("deregister", task, false, true, "ZeroTier relay ready")
+                                                }
+                                                mainHandler.postDelayed({
+                                                    runCatching { regMgr.reflect.call("requestTryRegister", 0) }
+                                                }, 800L)
+                                            }
+                                        }
+                                    }.onFailure { xlog(it) }
+                                }
+                            }
+                        }
+
+                        // 开机后 ZeroTier 通常比 imsservice 晚 15-35s 就绪，分阶段主动检测切换
+                        for (delayMs in longArrayOf(12_000L, 25_000L, 45_000L)) {
+                            mainHandler.postDelayed({ maybeSwitchCmcSdToRelay("boot+${delayMs / 1000}s") }, delayMs)
+                        }
+
+                        // 监听 VPN / ZeroTier 虚拟网卡就绪事件（1.5s 防抖）
+                        val ctx = currentContext()
+                        val cm = ctx?.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                        if (cm != null) {
+                            val vpnRequest = android.net.NetworkRequest.Builder()
+                                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                                .removeCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                                .build()
+                            cm.registerNetworkCallback(vpnRequest, object : android.net.ConnectivityManager.NetworkCallback() {
+                                override fun onAvailable(network: android.net.Network) {
+                                    pendingVpnCheck?.let { mainHandler.removeCallbacks(it) }
+                                    val r = Runnable { maybeSwitchCmcSdToRelay("vpn-available") }
+                                    pendingVpnCheck = r
+                                    mainHandler.postDelayed(r, 1_500L)
+                                }
+                            })
+                        }
+
+                        // 暴露给 120s 守护巡检在非中继状态下自动补切
+                        relaySwitchTrigger = { reason -> maybeSwitchCmcSdToRelay(reason) }
+                    }.onFailure { xlog(it) }
+
                     // 8.1 在 RegistrationGovernorCmc 更新 P-CSCF IP 列表时将主设备 ZeroTier IP 置顶（保留真实 SBC IP 兜底）
                     runCatching {
                         val govBaseClass = classLoader.loadClass("com.sec.internal.ims.core.RegistrationGovernorBase")
@@ -858,6 +943,9 @@ object ImsService {
                         val profile = task?.reflect?.call("getProfile")
                         val cmcType = profile?.reflect?.call("getCmcType") as? Int ?: 0
                         val profileName = profile?.reflect?.call("getName") as? String ?: ""
+                        if (cmcType == 2) {
+                            isSipRelayingOverVirtualLan = false
+                        }
                         val isRequested = chain.args.firstOrNull { it is Boolean } as? Boolean ?: false
                         if ((cmcType != 0 || profileName.contains("CMC")) && !isRequested) {
                             val phoneId = runCatching { task?.reflect?.call("getPhoneId") as? Int }.getOrNull() ?: 0
@@ -968,6 +1056,9 @@ object ImsService {
                         if (cmcRegistered) {
                             if (missCount != 0) diag("OneUIX: CMC registration back")
                             missCount = 0
+                            if (!isSipRelayingOverVirtualLan) {
+                                relaySwitchTrigger?.invoke("watchdog")
+                            }
                         } else {
                             missCount++
                             diag("OneUIX: CMC registration missing (miss=$missCount)")
@@ -1074,15 +1165,39 @@ object ImsService {
         false
     }
 
-    private fun hasVirtualLanInterface(): Boolean = try {
-        NetworkInterface.getNetworkInterfaces()?.toList()?.any { iface ->
-            (iface.name.startsWith("zt") || iface.name.startsWith("tun") || iface.name.startsWith("wg")) &&
-            iface.isUp &&
-            iface.inetAddresses.toList().any { it is Inet4Address && !it.isLoopbackAddress }
-        } ?: false
+    private fun isFakeIpOrBenchmark(ipv4: String): Boolean =
+        ipv4.startsWith("198.18.") || ipv4.startsWith("198.19.")
+
+    private fun selectVirtualLanInterface(peerIpHint: String? = configuredVirtualLanPeerIp): Pair<String, String>? = try {
+        val validPeer = io.github.soclear.oneuix.common.PeerAddressValidator.validIpv4(peerIpHint)
+        val candidates = NetworkInterface.getNetworkInterfaces()?.toList()?.mapNotNull { iface ->
+            val name = iface.name ?: return@mapNotNull null
+            val isCandidate = name.startsWith("zt") ||
+                name.startsWith("wg") ||
+                name.startsWith("tailscale") ||
+                name.startsWith("tun")
+            if (!isCandidate || !iface.isUp) return@mapNotNull null
+            val ipv4 = iface.inetAddresses.toList()
+                .firstOrNull { addr ->
+                    addr is Inet4Address &&
+                        !addr.isLoopbackAddress &&
+                        !isFakeIpOrBenchmark(addr.hostAddress.orEmpty())
+                }?.hostAddress ?: return@mapNotNull null
+            name to ipv4
+        }.orEmpty()
+
+        candidates.minByOrNull { (name, ipv4) ->
+            when {
+                validPeer != null && sameIpv4Subnet(ipv4, validPeer) -> 0
+                name.startsWith("zt") || name.startsWith("wg") || name.startsWith("tailscale") -> 1
+                else -> 2
+            }
+        }
     } catch (_: Throwable) {
-        false
+        null
     }
+
+    private fun hasVirtualLanInterface(): Boolean = selectVirtualLanInterface() != null
 
     private fun getRegistrationManagerSafe(registryClass: Class<*>): Any? = try {
         registryClass.getDeclaredMethod("getRegistrationManager").invoke(null)
@@ -1109,25 +1224,9 @@ object ImsService {
         null
     }
 
-    private fun getVirtualLanInterfaceName(): String? = try {
-        NetworkInterface.getNetworkInterfaces()?.toList()?.firstOrNull { iface ->
-            (iface.name.startsWith("zt") || iface.name.startsWith("tun") || iface.name.startsWith("wg")) &&
-                iface.isUp &&
-                iface.inetAddresses.toList().any { it is Inet4Address && !it.isLoopbackAddress }
-        }?.name
-    } catch (_: Throwable) {
-        null
-    }
+    private fun getVirtualLanInterfaceName(): String? = selectVirtualLanInterface()?.first
 
-    private fun getVirtualLanIp(): String? = try {
-        NetworkInterface.getNetworkInterfaces()?.toList()?.firstNotNullOfOrNull { iface ->
-            if ((iface.name.startsWith("zt") || iface.name.startsWith("tun") || iface.name.startsWith("wg")) && iface.isUp) {
-                iface.inetAddresses.toList().firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
-            } else null
-        }
-    } catch (_: Throwable) {
-        null
-    }
+    private fun getVirtualLanIp(): String? = selectVirtualLanInterface()?.second
 
     private fun getPeerVirtualLanIp(virtualLanPeerIp: String, currentAddress: String? = null): String? =
         peerAddresses.resolve(

@@ -293,16 +293,24 @@ internal object CmcSipRelay {
         return true
     }
 
-    fun probeAsync(peerIp: String, port: Int) {
+    fun probeAsync(peerIp: String, port: Int, onResult: ((Boolean) -> Unit)? = null) {
         val key = "$peerIp:$port"
+        val now = System.currentTimeMillis()
+        val cached = probeCache[key]
+        if (cached != null && now - cached.timestampMs < 3_000L) {
+            runCatching { onResult?.invoke(cached.reachable) }
+            return
+        }
         if (!probingKeys.add(key)) return
         executor.execute {
-            try {
-                val ok = probeSync(peerIp, port)
-                probeCache[key] = ProbeResult(ok, System.currentTimeMillis())
+            val ok = try {
+                probeSync(peerIp, port).also {
+                    probeCache[key] = ProbeResult(it, System.currentTimeMillis())
+                }
             } finally {
                 probingKeys.remove(key)
             }
+            runCatching { onResult?.invoke(ok) }
         }
     }
 
