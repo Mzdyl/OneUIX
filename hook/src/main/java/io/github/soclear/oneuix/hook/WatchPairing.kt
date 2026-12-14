@@ -7,6 +7,7 @@ import io.github.soclear.oneuix.hook.util.reflect
 import io.github.soclear.oneuix.hook.util.xlog
 
 object WatchPairing {
+    private const val DIAG = false
     const val MODE_NONE = 0
     const val MODE_WEAROS_CN = 1
     const val MODE_WEAROS_GLOBAL = 2
@@ -19,7 +20,7 @@ object WatchPairing {
     ) {
         if (param.packageName != Package.WATCH_MANAGER) return
 
-        xlog("OneUIX: WatchPairing init: bypassRegionCheck=$bypassRegionCheck, connectionMode=$connectionMode")
+        if (DIAG) xlog("OneUIX: WatchPairing init: bypassRegionCheck=$bypassRegionCheck, connectionMode=$connectionMode")
 
         if (bypassRegionCheck) {
             bypassRegionCheck()

@@ -298,6 +298,9 @@ data class Preference(
         val enableWatchPluginHiddenMenuShortcut: Boolean = true,
         val enableGoogleQuickShare: Boolean = true,
         val unlockQuickShareLabs: Boolean = true,
+        val fixSmartSwitchWearableGms: Boolean = true,
+        val unlockSmartSwitchWatchAutoBackup: Boolean = true,
+        val spoofEmailGlobalRegion: Boolean = true,
     )
 
     @Serializable

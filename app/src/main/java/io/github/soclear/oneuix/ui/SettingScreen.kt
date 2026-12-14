@@ -27,6 +27,7 @@ import io.github.soclear.oneuix.ui.category.DetailPaneCalendar
 import io.github.soclear.oneuix.ui.category.DetailPaneCall
 import io.github.soclear.oneuix.ui.category.DetailPaneCamera
 import io.github.soclear.oneuix.ui.category.DetailPaneDualApp
+import io.github.soclear.oneuix.ui.category.DetailPaneEmail
 import io.github.soclear.oneuix.ui.category.DetailPaneGalaxyStore
 import io.github.soclear.oneuix.ui.category.DetailPaneMyFiles
 import io.github.soclear.oneuix.ui.category.DetailPaneGallery
@@ -61,6 +62,7 @@ import io.github.soclear.oneuix.ui.category.onCalendarEvent
 import io.github.soclear.oneuix.ui.category.onCallEvent
 import io.github.soclear.oneuix.ui.category.onCameraEvent
 import io.github.soclear.oneuix.ui.category.onDualAppEvent
+import io.github.soclear.oneuix.ui.category.onEmailEvent
 import io.github.soclear.oneuix.ui.category.onGalaxyStoreEvent
 import io.github.soclear.oneuix.ui.category.onMyFilesEvent
 import io.github.soclear.oneuix.ui.category.onGalleryEvent
@@ -210,6 +212,11 @@ fun SettingScreen(viewModel: SettingViewModel, modifier: Modifier = Modifier) {
                         Category.DualApp -> DetailPaneDualApp(
                             uiState = preference.other,
                             onEvent = viewModel::onDualAppEvent
+                        )
+
+                        Category.Email -> DetailPaneEmail(
+                            uiState = preference.other,
+                            onEvent = viewModel::onEmailEvent
                         )
 
                         Category.Gallery -> DetailPaneGallery(

@@ -19,7 +19,7 @@ object WatchPlugin {
 
     context(xposedModule: XposedModule, param: XposedModuleInterface.PackageReadyParam)
     fun init(pref: Preference.Other) {
-        xlog("OneUIX: WatchPlugin init for ${param.packageName}")
+        diag("OneUIX: WatchPlugin init for ${param.packageName}")
         if (pref.preventWatchPluginUnpair) {
             preventWearOsPackageRemovedReset()
         }
@@ -127,6 +127,10 @@ object WatchPlugin {
      * 6. 拦截 CommonUtils.isChinaWatchModel() -> 返回 false
      * 7. 拦截 UIUtils.isChinaModelWatch(Context, String) -> 返回 false
      * 8. 拦截 SettingsFeatureCheckerKt.isSupport(SettingsFeature) -> 对 GOOGLE_DIGITAL_ASSISTANT 及 RAISE_TO_TALK_SUPPORT 返回 true
+     * 9. 拦截 DeviceCommonUtils.isChinaModel() -> 返回 false（避免国行表 CSC=CHC 触发国行备份/国行换机助手引导弹窗）
+     * 10. 拦截 SetupWizardUtils.isChina(Context) -> 返回 false
+     * 11. 拦截 WatchAppsStoreUtils.isChinaRegion(Context) -> 返回 false
+     * 12. 拦截 SdkPackageRequirement.isChinaEdition(Context) 及 Companion 布尔方法 -> 返回 false
      */
     context(xposedModule: XposedModule, param: XposedModuleInterface.PackageReadyParam)
     private fun unlockGlobalFeatures() {
@@ -267,6 +271,103 @@ object WatchPlugin {
             }
         } catch (t: Throwable) {
             xlog("OneUIX: [WatchPlugin] Hook SettingsFeatureCheckerKt.isSupport failed: $t")
+        }
+
+        // 9. DeviceCommonUtils.isChinaModel()
+        try {
+            val deviceCommonUtilsClass = param.classLoader.loadClass(
+                "com.samsung.android.companionservice.utils.DeviceCommonUtils"
+            )
+            val method = deviceCommonUtilsClass.getDeclaredMethod("isChinaModel")
+            method.isAccessible = true
+            xposedModule.hook(method).intercept {
+                diag("OneUIX: [WatchPlugin] DeviceCommonUtils.isChinaModel() -> false")
+                false
+            }
+            diag("OneUIX: [WatchPlugin] Hooked DeviceCommonUtils.isChinaModel")
+        } catch (_: ClassNotFoundException) {
+            diag("OneUIX: [WatchPlugin] DeviceCommonUtils not present")
+        } catch (_: NoSuchMethodException) {
+            diag("OneUIX: [WatchPlugin] DeviceCommonUtils.isChinaModel not present")
+        } catch (t: Throwable) {
+            xlog("OneUIX: [WatchPlugin] Hook DeviceCommonUtils.isChinaModel failed: $t")
+        }
+
+        // 10. SetupWizardUtils.isChina(Context)
+        try {
+            val setupWizardUtilsClass = param.classLoader.loadClass(
+                "com.samsung.android.companionservice.oobe.util.SetupWizardUtils"
+            )
+            val method = setupWizardUtilsClass.getDeclaredMethod("isChina", Context::class.java)
+            method.isAccessible = true
+            xposedModule.hook(method).intercept {
+                diag("OneUIX: [WatchPlugin] SetupWizardUtils.isChina() -> false")
+                false
+            }
+            diag("OneUIX: [WatchPlugin] Hooked SetupWizardUtils.isChina")
+        } catch (_: ClassNotFoundException) {
+            diag("OneUIX: [WatchPlugin] SetupWizardUtils not present")
+        } catch (_: NoSuchMethodException) {
+            diag("OneUIX: [WatchPlugin] SetupWizardUtils.isChina not present")
+        } catch (t: Throwable) {
+            xlog("OneUIX: [WatchPlugin] Hook SetupWizardUtils.isChina failed: $t")
+        }
+
+        // 11. WatchAppsStoreUtils.isChinaRegion(Context)
+        try {
+            val watchAppsStoreUtilsClass = param.classLoader.loadClass(
+                "com.samsung.android.companionservice.watchapps.watchappsstore.common.WatchAppsStoreUtils"
+            )
+            val method = watchAppsStoreUtilsClass.getDeclaredMethod("isChinaRegion", Context::class.java)
+            method.isAccessible = true
+            xposedModule.hook(method).intercept {
+                diag("OneUIX: [WatchPlugin] WatchAppsStoreUtils.isChinaRegion() -> false")
+                false
+            }
+            diag("OneUIX: [WatchPlugin] Hooked WatchAppsStoreUtils.isChinaRegion")
+        } catch (_: ClassNotFoundException) {
+            diag("OneUIX: [WatchPlugin] WatchAppsStoreUtils not present")
+        } catch (_: NoSuchMethodException) {
+            diag("OneUIX: [WatchPlugin] WatchAppsStoreUtils.isChinaRegion not present")
+        } catch (t: Throwable) {
+            xlog("OneUIX: [WatchPlugin] Hook WatchAppsStoreUtils.isChinaRegion failed: $t")
+        }
+
+        // 12. SdkPackageRequirement.isChinaEdition(Context) & Companion(Context): Boolean
+        try {
+            val sdkReqClass = param.classLoader.loadClass(
+                "com.google.android.libraries.wear.companion.init.requirements.SdkPackageRequirement"
+            )
+            runCatching {
+                val method = sdkReqClass.getDeclaredMethod("isChinaEdition", Context::class.java)
+                method.isAccessible = true
+                xposedModule.hook(method).intercept {
+                    diag("OneUIX: [WatchPlugin] SdkPackageRequirement.isChinaEdition() -> false")
+                    false
+                }
+                diag("OneUIX: [WatchPlugin] Hooked SdkPackageRequirement.isChinaEdition")
+            }
+            runCatching {
+                val companionClass = param.classLoader.loadClass(
+                    "com.google.android.libraries.wear.companion.init.requirements.SdkPackageRequirement\$Companion"
+                )
+                companionClass.declaredMethods.filter { method ->
+                    method.parameterCount == 1 &&
+                        method.parameterTypes[0] == Context::class.java &&
+                        method.returnType == Boolean::class.javaPrimitiveType
+                }.forEach { method ->
+                    method.isAccessible = true
+                    xposedModule.hook(method).intercept {
+                        diag("OneUIX: [WatchPlugin] SdkPackageRequirement.Companion.${method.name}() -> false")
+                        false
+                    }
+                    diag("OneUIX: [WatchPlugin] Hooked SdkPackageRequirement.Companion.${method.name}")
+                }
+            }
+        } catch (_: ClassNotFoundException) {
+            diag("OneUIX: [WatchPlugin] SdkPackageRequirement not present")
+        } catch (t: Throwable) {
+            xlog("OneUIX: [WatchPlugin] Hook SdkPackageRequirement failed: $t")
         }
     }
 

@@ -52,4 +52,6 @@ object Package {
     const val GEAR_P_PLUGIN = "com.samsung.android.gearpplugin"
     const val GEAR_N_PLUGIN = "com.samsung.android.gearnplugin"
     const val GEAR_R_PLUGIN = "com.samsung.android.gearrplugin"
+    const val EMAIL = "com.samsung.android.email.provider"
+    const val SMART_SWITCH = "com.sec.android.easyMover"
 }

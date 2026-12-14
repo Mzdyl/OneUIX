@@ -172,6 +172,7 @@ class SettingViewModel(val application: Application) : ViewModel() {
         Category.Bixby -> application.getString(R.string.category_bixby)
         Category.WatchManager -> application.getString(R.string.category_watch_manager)
         Category.Health -> application.getString(R.string.category_health)
+        Category.Email -> application.getString(R.string.category_email)
         Category.HealthMonitor -> application.getString(R.string.category_health_monitor)
         else -> category.name
     }

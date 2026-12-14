@@ -755,6 +755,23 @@ class Main : XposedModule() {
 
             Package.SREMINDER -> ReminderWear.init(preference.other)
 
+            Package.SMART_SWITCH -> {
+                if (preference.other.fixSmartSwitchWearableGms ||
+                    preference.other.unlockSmartSwitchWatchAutoBackup
+                ) {
+                    SmartSwitch.init(
+                        fixWearableGms = preference.other.fixSmartSwitchWearableGms,
+                        unlockWatchAutoBackup = preference.other.unlockSmartSwitchWatchAutoBackup,
+                    )
+                }
+            }
+
+            Package.EMAIL -> {
+                if (preference.other.spoofEmailGlobalRegion) {
+                    Email.spoofGlobalRegion()
+                }
+            }
+
             Package.TRANSLATION -> {
                 if (preference.other.sPenTranslationSource != SPenTranslationSource.DEFAULT) {
                     SPen.switchTranslateSource(preference.other.sPenTranslationSource)

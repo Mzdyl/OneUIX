@@ -90,6 +90,20 @@ fun DetailPaneWatchManager(
             checked = uiState.enableWatchPluginHiddenMenuShortcut,
             onCheckedChange = { onEvent(WatchManagerEvent.EnableWatchPluginHiddenMenuShortcut(it)) }
         )
+        SwitchItem(
+            icon = ImageVector.vectorResource(id = R.drawable.google_play),
+            title = stringResource(id = R.string.fixSmartSwitchWearableGms_title),
+            summary = stringResource(id = R.string.fixSmartSwitchWearableGms_summary),
+            checked = uiState.fixSmartSwitchWearableGms,
+            onCheckedChange = { onEvent(WatchManagerEvent.FixSmartSwitchWearableGms(it)) }
+        )
+        SwitchItem(
+            icon = ImageVector.vectorResource(id = R.drawable.nest_clock_farsight_digital),
+            title = stringResource(id = R.string.unlockSmartSwitchWatchAutoBackup_title),
+            summary = stringResource(id = R.string.unlockSmartSwitchWatchAutoBackup_summary),
+            checked = uiState.unlockSmartSwitchWatchAutoBackup,
+            onCheckedChange = { onEvent(WatchManagerEvent.UnlockSmartSwitchWatchAutoBackup(it)) }
+        )
     }
 }
 
@@ -120,6 +134,12 @@ sealed interface WatchManagerEvent {
 
     @JvmInline
     value class EnableWatchPluginHiddenMenuShortcut(val value: Boolean) : WatchManagerEvent
+
+    @JvmInline
+    value class FixSmartSwitchWearableGms(val value: Boolean) : WatchManagerEvent
+
+    @JvmInline
+    value class UnlockSmartSwitchWatchAutoBackup(val value: Boolean) : WatchManagerEvent
 }
 
 fun SettingViewModel.onWatchManagerEvent(event: WatchManagerEvent) {
@@ -181,6 +201,18 @@ fun SettingViewModel.onWatchManagerEvent(event: WatchManagerEvent) {
             is WatchManagerEvent.EnableWatchPluginHiddenMenuShortcut -> preference.copy(
                 other = preference.other.copy(
                     enableWatchPluginHiddenMenuShortcut = event.value
+                )
+            )
+
+            is WatchManagerEvent.FixSmartSwitchWearableGms -> preference.copy(
+                other = preference.other.copy(
+                    fixSmartSwitchWearableGms = event.value
+                )
+            )
+
+            is WatchManagerEvent.UnlockSmartSwitchWatchAutoBackup -> preference.copy(
+                other = preference.other.copy(
+                    unlockSmartSwitchWatchAutoBackup = event.value
                 )
             )
         }

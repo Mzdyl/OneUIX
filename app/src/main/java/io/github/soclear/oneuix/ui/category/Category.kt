@@ -12,6 +12,7 @@ enum class Category(val packageName: String) {
     Browser(Package.BROWSER),
     Calendar(Package.CALENDAR),
     DualApp(Package.DUAL_APP),
+    Email(Package.EMAIL),
     Gallery(Package.GALLERY),
     GalaxyStore(Package.STORE),
     Health(Package.HEALTH),
