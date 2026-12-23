@@ -19,8 +19,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import io.github.soclear.oneuix.R
+import io.github.soclear.oneuix.common.Package
 import io.github.soclear.oneuix.common.Preference
 import io.github.soclear.oneuix.ui.SettingViewModel
+import io.github.soclear.oneuix.ui.component.ForceStopApp
 import io.github.soclear.oneuix.ui.component.SwitchItem
 import io.github.soclear.oneuix.util.NfcController
 import java.util.UUID
@@ -55,11 +57,13 @@ fun DetailPaneNFC(
     modifier: Modifier = Modifier
 ) {
     PackagePane(modifier) {
+        ForceStopApp(Package.NFC)
         ListItem(
-            headlineContent = { Text(stringResource(R.string.nfc_filter_title)) },
             supportingContent = { Text(stringResource(R.string.nfc_filter_summary)) },
             modifier = Modifier.clickable(onClick = onNavigateToNfcCards)
-        )
+        ) {
+            Text(stringResource(R.string.nfc_filter_title))
+        }
 
         HorizontalDivider()
 

@@ -12,6 +12,7 @@ import android.os.UserManager
 import android.provider.Settings
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import io.github.soclear.oneuix.common.ONE_UI_VERSION
 import io.github.soclear.oneuix.common.Package
 import io.github.soclear.oneuix.hook.util.xlog
 import java.util.concurrent.atomic.AtomicBoolean
@@ -57,11 +58,13 @@ object MdecService {
                 xposedModule.hook(method).intercept { true }
             }.onFailure { xlog(it) }
 
-            runCatching {
-                val clazz = classLoader.loadClass("com.samsung.android.mdeccommon.utils.CountryUtils")
-                val method = clazz.getDeclaredMethod("isKoreaOrChinaDevice", Context::class.java)
-                xposedModule.hook(method).intercept { true }
-            }.onFailure { xlog(it) }
+            if (ONE_UI_VERSION < 90000) {
+                runCatching {
+                    val clazz = classLoader.loadClass("com.samsung.android.mdeccommon.utils.CountryUtils")
+                    val method = clazz.getDeclaredMethod("isKoreaOrChinaDevice", Context::class.java)
+                    xposedModule.hook(method).intercept { true }
+                }.onFailure { xlog(it) }
+            }
 
             runCatching {
                 val clazz = classLoader.loadClass("com.samsung.android.mdeccommon.utils.CountryUtils")

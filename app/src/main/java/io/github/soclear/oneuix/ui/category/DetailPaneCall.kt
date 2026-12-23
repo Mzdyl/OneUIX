@@ -20,9 +20,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import io.github.soclear.oneuix.R
+import io.github.soclear.oneuix.common.Package
 import io.github.soclear.oneuix.common.PeerAddressValidator
 import io.github.soclear.oneuix.common.Preference
 import io.github.soclear.oneuix.ui.SettingViewModel
+import io.github.soclear.oneuix.ui.component.ForceStopApp
 import io.github.soclear.oneuix.ui.component.SelectItem
 import io.github.soclear.oneuix.ui.component.SwitchItem
 
@@ -37,9 +39,11 @@ fun DetailPaneCall(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
+        ForceStopApp(Package.DIALER, Package.INCALLUI, Package.TELEPHONYUI, Package.MDEC_SERVICE)
         SwitchItem(
             icon = ImageVector.vectorResource(id = R.drawable.call_recording),
             title = stringResource(id = R.string.supportVoiceCallRecording_title),
+            summary = stringResource(id = R.string.supportVoiceCallRecording_summary),
             checked = uiState.supportVoiceCallRecording,
             onCheckedChange = { onEvent(CallEvent.SupportVoiceCallRecording(it)) }
         )

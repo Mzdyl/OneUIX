@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -38,12 +39,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.soclear.oneuix.R
 import io.github.soclear.oneuix.common.ONE_UI_VERSION
+import io.github.soclear.oneuix.common.Package
 import io.github.soclear.oneuix.common.PowerMenuAction
 import io.github.soclear.oneuix.common.Preference
 import io.github.soclear.oneuix.util.restartSystemUI
 import io.github.soclear.oneuix.common.Preference.SystemUI.StatusBar.NetWorkSpeed
 import io.github.soclear.oneuix.ui.SettingViewModel
 import io.github.soclear.oneuix.ui.component.DropdownItem
+import io.github.soclear.oneuix.ui.component.ForceStopApp
 import io.github.soclear.oneuix.ui.component.SelectItem
 import io.github.soclear.oneuix.ui.component.SwitchItem
 import java.time.LocalDateTime
@@ -65,6 +68,7 @@ fun DetailPaneSystemUI(
             .verticalScroll(rememberScrollState())
     ) {
 
+        ForceStopApp(Package.SYSTEMUI)
         DividerText(R.string.status_bar)
         Column {
             var padding by remember {
@@ -93,10 +97,9 @@ fun DetailPaneSystemUI(
             )
             AnimatedVisibility(expanded && uiState.statusBar.modifyStatusBarLeftPadding) {
                 Slider(
-                    value = padding,
+                    state = rememberSliderState(trackRange = 0f..100f).apply { value = padding },
                     onValueChange = { padding = it },
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    valueRange = 0f..100f,
                     onValueChangeFinished = {
                         onEvent(SystemUIEvent.StatusBar.StatusBarLeftPaddingDp(padding))
                     }
@@ -130,10 +133,9 @@ fun DetailPaneSystemUI(
             )
             AnimatedVisibility(expanded && uiState.statusBar.modifyStatusBarRightPadding) {
                 Slider(
-                    value = padding,
+                    state = rememberSliderState(trackRange = 0f..100f).apply { value = padding },
                     onValueChange = { padding = it },
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    valueRange = 0f..100f,
                     onValueChangeFinished = {
                         onEvent(SystemUIEvent.StatusBar.StatusBarRightPaddingDp(padding))
                     }
@@ -167,10 +169,9 @@ fun DetailPaneSystemUI(
             )
             AnimatedVisibility(expanded && uiState.statusBar.setBatteryIconWidthScale) {
                 Slider(
-                    value = widthScale,
+                    state = rememberSliderState(trackRange = 0.5f..2f).apply { value = widthScale },
                     onValueChange = { widthScale = it },
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    valueRange = 0.5f..2f,
                     onValueChangeFinished = {
                         onEvent(SystemUIEvent.StatusBar.BatteryIconWidthScale(widthScale))
                     }
@@ -204,10 +205,9 @@ fun DetailPaneSystemUI(
             )
             AnimatedVisibility(expanded && uiState.statusBar.setBatteryIconHeightScale) {
                 Slider(
-                    value = heightScale,
+                    state = rememberSliderState(trackRange = 0.5f..2f).apply { value = heightScale },
                     onValueChange = { heightScale = it },
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    valueRange = 0.5f..2f,
                     onValueChangeFinished = {
                         onEvent(SystemUIEvent.StatusBar.BatteryIconHeightScale(heightScale))
                     }
@@ -407,10 +407,9 @@ fun DetailPaneSystemUI(
             )
             AnimatedVisibility(expanded && uiState.statusBar.setStatusBarClockTextScale) {
                 Slider(
-                    value = scale,
+                    state = rememberSliderState(trackRange = 0.5f..2.5f).apply { value = scale },
                     onValueChange = { scale = it },
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    valueRange = 0.5f..2.5f,
                     onValueChangeFinished = {
                         onEvent(SystemUIEvent.StatusBar.StatusBarClockTextScale(scale))
                     }
@@ -466,17 +465,26 @@ fun DetailPaneSystemUI(
             )
             AnimatedVisibility(expanded && uiState.statusBar.modifyStatusBarMaxNotificationIcons) {
                 Slider(
-                    value = max.toFloat(),
+                    state = rememberSliderState(steps = 15, trackRange = 4f..20f).apply {
+                        value = max.toFloat()
+                    },
                     onValueChange = { max = it.roundToInt() },
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    valueRange = 4f..20f,
-                    steps = 15,
                     onValueChangeFinished = {
                         onEvent(SystemUIEvent.StatusBar.StatusBarMaxNotificationIcons(max))
                     }
                 )
             }
         }
+        SwitchItem(
+            icon = ImageVector.vectorResource(id = R.drawable.notifications),
+            title = stringResource(id = R.string.showColoredNotificationIcons_title),
+            summary = stringResource(id = R.string.showColoredNotificationIcons_summary),
+            checked = uiState.statusBar.showColoredNotificationIcons,
+            onCheckedChange = {
+                onEvent(SystemUIEvent.StatusBar.ShowColoredNotificationIcons(it))
+            }
+        )
         Column {
             var expanded by rememberSaveable { mutableStateOf(false) }
 
@@ -609,7 +617,6 @@ fun DetailPaneSystemUI(
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             ListItem(
-                headlineContent = { Text(stringResource(id = R.string.turnOn5gQsTile_title)) },
                 leadingContent = {
                     Icon(
                         ImageVector.vectorResource(id = R.drawable.five_g),
@@ -617,9 +624,10 @@ fun DetailPaneSystemUI(
                     )
                 },
                 supportingContent = { Text(stringResource(id = R.string.root5gQsTile_summary)) }
-            )
+            ) {
+                Text(stringResource(id = R.string.turnOn5gQsTile_title))
+            }
             ListItem(
-                headlineContent = { Text(stringResource(id = R.string.immersiveModeQsTile_title)) },
                 leadingContent = {
                     Icon(
                         ImageVector.vectorResource(id = R.drawable.immersive_mode),
@@ -627,7 +635,9 @@ fun DetailPaneSystemUI(
                     )
                 },
                 supportingContent = { Text(stringResource(id = R.string.rootImmersiveModeQsTile_summary)) }
-            )
+            ) {
+                Text(stringResource(id = R.string.immersiveModeQsTile_title))
+            }
             if (ONE_UI_VERSION < 80500) {
                 SwitchItem(
                     icon = ImageVector.vectorResource(id = R.drawable.tile_medium),
@@ -803,10 +813,9 @@ fun DetailPaneSystemUI(
 
                 AnimatedVisibility(expanded && uiState.qs.modifyQSClockTextSize) {
                     Slider(
-                        value = textSize,
+                        state = rememberSliderState(trackRange = 15f..70f).apply { value = textSize },
                         onValueChange = { textSize = it },
                         modifier = Modifier.padding(horizontal = 16.dp),
-                        valueRange = 15f..70f,
                         onValueChangeFinished = {
                             onEvent(SystemUIEvent.QS.QSClockTextSize(textSize))
                         }
@@ -986,9 +995,6 @@ private fun PowerMenuActionEditor(
         normalizedActions.forEachIndexed { index, action ->
             val visiblePosition = normalizedActions.take(index + 1).count { it.visible }
             ListItem(
-                headlineContent = {
-                    Text(text = stringResource(id = powerMenuActionTitle(action.name)))
-                },
                 supportingContent = {
                     Text(
                         text = if (action.visible) {
@@ -1033,7 +1039,9 @@ private fun PowerMenuActionEditor(
                         )
                     }
                 }
-            )
+            ) {
+                Text(text = stringResource(id = powerMenuActionTitle(action.name)))
+            }
         }
     }
 }
@@ -1143,6 +1151,9 @@ sealed interface SystemUIEvent {
 
         @JvmInline
         value class BatteryIconHeightScale(val value: Float) : StatusBar
+
+        @JvmInline
+        value class ShowColoredNotificationIcons(val value: Boolean) : StatusBar
 
         @JvmInline
         value class SetCustomCarrierName(val value: Boolean) : StatusBar
@@ -1561,6 +1572,16 @@ private fun SettingViewModel.onStatusBarEvent(event: SystemUIEvent.StatusBar) {
                     systemUI = preference.systemUI.copy(
                         statusBar = preference.systemUI.statusBar.copy(
                             statusBarMaxNotificationIcons = event.value
+                        )
+                    )
+                )
+            }
+
+            is SystemUIEvent.StatusBar.ShowColoredNotificationIcons -> {
+                preference.copy(
+                    systemUI = preference.systemUI.copy(
+                        statusBar = preference.systemUI.statusBar.copy(
+                            showColoredNotificationIcons = event.value
                         )
                     )
                 )

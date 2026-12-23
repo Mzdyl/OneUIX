@@ -6,9 +6,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import io.github.soclear.oneuix.R
+import io.github.soclear.oneuix.common.Package
 import io.github.soclear.oneuix.common.Preference
 import io.github.soclear.oneuix.common.SPenTranslationSource
 import io.github.soclear.oneuix.ui.SettingViewModel
+import io.github.soclear.oneuix.ui.component.ForceStopApp
 import io.github.soclear.oneuix.ui.component.SelectItem
 
 @Composable
@@ -18,6 +20,7 @@ fun DetailPaneSPen(
     modifier: Modifier = Modifier
 ) {
     PackagePane(modifier) {
+        ForceStopApp(Package.TRANSLATION)
         SelectItem(
             icon = ImageVector.vectorResource(R.drawable.spen),
             title = stringResource(R.string.sPenTranslationSource_title),

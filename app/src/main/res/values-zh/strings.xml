@@ -1,7 +1,6 @@
 <resources>
     <string name="app_name">One UI X</string>
     <string name="xposed_description">三星 One UI 扩展</string>
-    <string name="module_disabled_tip">请在 LSPosed 中启用本模块</string>
     <string name="confirm">确认</string>
     <string name="other">其他</string>
     <string name="galaxy_store_label">Galaxy Store</string>
@@ -128,6 +127,12 @@
     <string name="disableNotificationGrouping_summary">同一个应用的多个通知在状态栏不合并图标，通知中心不折叠</string>
     <string name="hideGalaxyStoreDiscover_title">隐藏“发现”标签</string>
     <string name="hideGalaxyStoreBenefits_title">隐藏“优惠”标签</string>
+    <string name="showColoredNotificationIcons_title">显示彩色通知图标</string>
+    <string name="showColoredNotificationIcons_summary">在状态栏显示应用原本的彩色图标。</string>
+    <string name="galaxyStoreRegion_title">应用商店 SIM 运营商代码（MCC+MNC）</string>
+    <string name="themeStoreRegion_title">主题商店 SIM 运营商代码（MCC+MNC）</string>
+    <string name="simOperator_summary">填写 5 或 6 位数字，保留前导零，点击确认保存；留空不修改。重启商店后生效。</string>
+    <string name="simOperator_reference">查询国家和运营商代码（ITU）</string>
     <string name="autoExpandNotifications_title">自动展开通知</string>
     <string name="hideOngoingActivityMedia_title">隐藏正在进行的活动（媒体应用）</string>
     <string name="hideOngoingActivityMedia_summary">隐藏后台播放音乐时状态栏的正在进行活动胶囊和通知栏媒体通知卡片</string>
@@ -184,6 +189,7 @@
     <string name="setWeatherProviderCN_title">设置天气数据源为中国天气</string>
     <string name="supportVoiceCallRecording_title">支持通话录音</string>
     <string name="preferRecordingButton_title">通话界面优先显示“录音”按钮，而非“添加通话”</string>
+    <string name="supportVoiceCallRecording_summary">并消除通话双方听到的正在录音的强制提示音</string>
     <string name="showMoreBatteryInfo_title">显示更多电池信息</string>
     <string name="showMoreBatteryInfo_summary">设置 → 关于手机 → 电池信息</string>
     <string name="supportAppJumpBlock_title">支持应用跳转拦截</string>
@@ -337,6 +343,9 @@
     <string name="disableFlagSecure_summary">允许在受保护的应用窗口中截屏和录屏</string>
     <string name="removeAasaInstallRestriction_title">移除 ASKS / AASA 安装限制</string>
     <string name="removeAasaInstallRestriction_summary">解除三星 ASKS 与 AASA 策略对应用及系统应用的安装限制</string>
+    <string name="backup_config">备份配置</string>
+    <string name="restore_config">恢复配置</string>
+    <string name="restore_failed">恢复失败，文件可能已损坏</string>
     <string name="chargingLimit_title">充电上限</string>
     <string name="chargingLimit_summary" formatted="false">使用三星电池保护设置 20–100% 的充电上限，设为 100% 时关闭保护</string>
     <string name="chargingLimit_failed">设置充电上限失败，请授予 Root 权限后重试</string>
@@ -349,9 +358,6 @@
     <string name="bypassBixbyWakeWordRestrictions_summary">允许更多短语文本，仍需完成录音和模型校验。</string>
 
     <string name="close">关闭</string>
-    <string name="backup_config">备份配置</string>
-    <string name="restore_config">恢复配置</string>
-    <string name="restore_failed">恢复失败，文件可能已损坏</string>
     <string name="enableGoogleQuickShare_title">开启 Google 快速分享支持</string>
     <string name="enableGoogleQuickShare_summary">在 S 互传中解除对 Google 快速分享能力的限制，实现国内互传联盟（小米/OPPO/vivo）与 Google Quick Share（Pixel/电脑等）双向并存。</string>
     <string name="unlockQuickShareLabs_title">解锁实验室与开发者选项</string>
@@ -437,9 +443,9 @@
     <string name="networkSpeedRefreshInterval_title">刷新间隔</string>
     <string name="networkSpeedPaddingEnd_title">与下一个图标的间距</string>
     <string name="disableLowBatteryDimming_title">禁用低电量自动调暗</string>
-    <string name="disableLowBatteryDimming_summary">电量不高于 5% 时保持当前屏幕亮度</string>
+    <string name="disableLowBatteryDimming_summary" formatted="false">电量不高于 5% 时保持当前屏幕亮度</string>
     <string name="allowLowBatteryFlashlight_title">允许低电量使用手电筒</string>
-    <string name="allowLowBatteryFlashlight_summary">电量低至 1% 时仍可使用，不因低电量自动关闭；保留过热保护</string>
+    <string name="allowLowBatteryFlashlight_summary" formatted="false">电量低至 1% 时仍可使用，不因低电量自动关闭；保留过热保护</string>
     <string name="fixMyFilesNetworkStorage_title">修复我的文件网络存储跳转</string>
     <string name="fixMyFilesNetworkStorage_summary">适用于国行系统上使用国际版“我的文件”：点击网络存储时不再跳转到应用商店更新页面。让缓存的最新版本与已安装版本保持一致</string>
     <string name="category_notes">三星笔记</string>
@@ -459,4 +465,6 @@
     <string name="category_email">电子邮件</string>
     <string name="spoofEmailGlobalRegion_title">伪装电子邮件地区为海外版</string>
     <string name="spoofEmailGlobalRegion_summary">启用 Gmail、Outlook 等海外邮箱 OAuth 登录及完整同步功能</string>
+    <string name="force_stop_app">强行停止 %1$s</string>
+    <string name="force_stop_success">已强行停止 %1$s</string>
 </resources>

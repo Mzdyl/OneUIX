@@ -8,6 +8,7 @@ import io.github.soclear.oneuix.hook.util.HookConfig
 import io.github.soclear.oneuix.hook.util.afterAttachTry
 import io.github.soclear.oneuix.hook.util.getHookConfig
 import io.github.soclear.oneuix.hook.util.longVersionCode
+import io.github.soclear.oneuix.hook.util.reflect
 import io.github.soclear.oneuix.hook.util.xlog
 import kotlinx.serialization.Serializable
 import org.luckypray.dexkit.DexKitBridge
@@ -93,7 +94,7 @@ object PhotoRetouching {
                     }
                 }
                 if (modifiedProduct != product) {
-                    productField.set(null, modifiedProduct)
+                    buildClass.reflect["PRODUCT"] = modifiedProduct
                 }
             }
         } catch (t: Throwable) {

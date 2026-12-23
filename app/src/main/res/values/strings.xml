@@ -1,7 +1,6 @@
 <resources>
     <string name="app_name">One UI X</string>
     <string name="xposed_description">Samsung One UI Extension</string>
-    <string name="module_disabled_tip">Please enable this module in LSPosed</string>
     <string name="confirm">Confirm</string>
     <string name="other">Other</string>
     <string name="galaxy_store_label">Galaxy Store</string>
@@ -82,6 +81,8 @@
     <string name="setBatteryIconHeightScale_title">Set battery icon height scale</string>
     <string name="setCustomCarrierName_title">Set custom carrier name</string>
     <string name="hideLockscreenStatusBar_title">Hide status bar on lock screen</string>
+    <string name="showColoredNotificationIcons_title">Show colored notification icons</string>
+    <string name="showColoredNotificationIcons_summary">Use app icons in the status bar.</string>
     <string name="setQsClockMonospaced_title">Set Quick Settings clock to monospaced font</string>
     <string name="showWiFiLinkSpeed_title">Show current link speed in Wi-Fi list</string>
     <string name="showWiFiLinkSpeed_summary">Format is Tx, Rx in Mbps</string>
@@ -105,6 +106,10 @@
     <string name="galaxyStoreSimOperator_title">Galaxy Store SIM operator (MCC+MNC)</string>
     <string name="galaxyStoreSimOperator_summary">Enter 5 or 6 digits, keeping leading zeros, then tap Confirm to save. Leave blank for no modification. Restart Galaxy Store to apply.</string>
     <string name="galaxyStoreSimOperator_reference">Look up country and operator codes (ITU)</string>
+    <string name="galaxyStoreRegion_title">Galaxy Store SIM operator (MCC+MNC)</string>
+    <string name="themeStoreRegion_title">Galaxy Themes SIM operator (MCC+MNC)</string>
+    <string name="simOperator_summary">Enter 5 or 6 digits, keeping leading zeros, then tap Confirm to save. Leave blank for no modification. Restart the store to apply.</string>
+    <string name="simOperator_reference">Look up country and operator codes (ITU)</string>
     <string name="blockGalaxyStoreAds_summary">Remove splash screen ads, recommended ads/pop-ups, and installation age restriction pop-ups</string>
     <string name="galaxyStoreChangeRegion_title">Change Galaxy Store region</string>
     <string name="galaxyStoreChangeRegion_summary">Spoof device region to access different store content</string>
@@ -183,6 +188,7 @@
     <string name="supportAnyFont_title">Support any font</string>
     <string name="setWeatherProviderCN_title">Set weather provider to China Weather</string>
     <string name="supportVoiceCallRecording_title">Support call recording</string>
+    <string name="supportVoiceCallRecording_summary">And eliminate the forced call recording announcement heard by both parties</string>
     <string name="preferRecordingButton_title">Show \'Record\' button instead of \'Add call\' button on call screen</string>
     <string name="showMoreBatteryInfo_title">Show more battery info</string>
     <string name="showMoreBatteryInfo_summary">Settings → About phone → Battery information</string>
@@ -438,9 +444,9 @@
     <string name="networkSpeedRefreshInterval_title">Refresh interval</string>
     <string name="networkSpeedPaddingEnd_title">Spacing to the next icon</string>
     <string name="disableLowBatteryDimming_title">Disable low-battery screen dimming</string>
-    <string name="disableLowBatteryDimming_summary">Keep the current brightness at 5% battery or below</string>
+    <string name="disableLowBatteryDimming_summary" formatted="false">Keep the current brightness at 5% battery or below</string>
     <string name="allowLowBatteryFlashlight_title">Allow flashlight at low battery</string>
-    <string name="allowLowBatteryFlashlight_summary">Allow use down to 1% without automatic shutoff due to low battery. Thermal protection is retained</string>
+    <string name="allowLowBatteryFlashlight_summary" formatted="false">Allow use down to 1% without automatic shutoff due to low battery. Thermal protection is retained</string>
     <string name="fixMyFilesNetworkStorage_title">Fix My Files network storage redirect</string>
     <string name="fixMyFilesNetworkStorage_summary">For the international My Files on a China ROM: stop Network storage from jumping to the Galaxy Store update page. Keeps the cached latest version equal to the installed version</string>
     <string name="category_notes">Samsung Notes</string>
@@ -460,4 +466,6 @@
     <string name="category_email">Samsung Email</string>
     <string name="spoofEmailGlobalRegion_title">Spoof Email region to Global</string>
     <string name="spoofEmailGlobalRegion_summary">Enable OAuth sign-in for Gmail/Outlook and global sync features</string>
+    <string name="force_stop_app">Force stop %1$s</string>
+    <string name="force_stop_success">Force stopped %1$s</string>
 </resources>

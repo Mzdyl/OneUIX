@@ -3,6 +3,7 @@ package io.github.soclear.oneuix.hook
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import io.github.soclear.oneuix.common.Package
+import io.github.soclear.oneuix.hook.util.reflect
 import io.github.soclear.oneuix.hook.util.xlog
 
 object SamsungPushService {
@@ -19,8 +20,7 @@ object SamsungPushService {
         if (useChinaCmcServer) {
             runCatching {
                 val commonConfigClass = classLoader.loadClass("com.sec.spp.common.CommonConfig")
-                val enableEosField = commonConfigClass.getDeclaredField("ENABLE_SPP_EOS").apply { isAccessible = true }
-                enableEosField.setBoolean(null, false)
+                commonConfigClass.reflect["ENABLE_SPP_EOS"] = false
             }.onFailure { xlog(it) }
 
             runCatching {

@@ -30,6 +30,7 @@ import io.github.soclear.oneuix.hook.util.afterAttachTry
 import io.github.soclear.oneuix.hook.util.diagBoth
 import io.github.soclear.oneuix.hook.util.reflect
 import io.github.soclear.oneuix.hook.util.xlog
+import java.util.Locale
 import java.util.function.DoubleSupplier
 import kotlin.math.roundToInt
 
@@ -860,7 +861,7 @@ object QS {
                     val progress = volumeSeekBar?.reflect?.get("progress") as? Int ?: 0
                     textView = TextView(sliderParent.context).apply {
                         setTextColor(Color.WHITE)
-                        text = progress.toString()
+                        text = "%d".format(Locale.getDefault(), progress)
                     }
                     val layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -892,7 +893,7 @@ object QS {
         )
         xposedModule.hook(onProgressChangedMethod).intercept { chain ->
             val result = chain.proceed()
-            textView?.text = chain.args[1].toString()
+            textView?.text = "%d".format(Locale.getDefault(), chain.args[1])
             result
         }
     }
@@ -988,16 +989,23 @@ object QS {
     // 「alpha == 1f 直接 return 入参」的短路分支，这里命中时直接返回 args[0]，
     // 等价于这一层 alpha 不存在，不改变任何其它渲染语义。
     // ------------------------------------------------------------------
-    private fun callerIsQsBarTile(): Boolean {
+    private fun shouldRemoveQsBarTileAlpha(alpha: Float): Boolean {
+        if (alpha != 0.5f && alpha != 0.4f) return false
         val st = Throwable().stackTrace
         for (i in 1 until minOf(st.size, 16)) {
             val name = st[i].className
             if (!name.startsWith("com.android.systemui.")) continue
             // 仅判定离 AlphaKt.alpha 最近的第一个 SystemUI 直接调用者，
-            // 避免把嵌套在 bar tile 内部的子按钮/禁用态图标（0.5f）误改回 1.0f
-            return name.contains("IconProgressBarWithTileKt") ||
-                name.contains("QuickTileBoxKt") ||
-                name.contains("EmptyMediaPlayerKt")
+            // 避免把嵌套在 bar tile 内部的子按钮/禁用态图标误改回 1.0f
+            return when (alpha) {
+                0.5f -> name.contains("IconProgressBarWithTileKt") ||
+                    name.contains("QuickTileBoxKt") ||
+                    name.contains("EmptyMediaPlayerKt")
+                // One UI 9 独立亮度/音量条改由 BidirectionalBarKt.BidirectionalBarFullWallpaperImage
+                // 以 alpha(0.4f) 绘制自定义背景图
+                0.4f -> name.contains("BidirectionalBarKt")
+                else -> false
+            }
         }
         return false
     }
@@ -1025,20 +1033,27 @@ object QS {
         if (DIAG) android.util.Log.e("OneUIXDiag", "[$DIAG_MARKER] alpha: hook installed -> " + alphaMethod)
         val hit = java.util.concurrent.atomic.AtomicInteger(0)
         val seen = java.util.concurrent.atomic.AtomicInteger(0)
+        runCatching {
+            val bdClass = classLoader.loadClass("com.android.systemui.samsung.quicksetting.ui.tiles.BidirectionalBarKt")
+            bdClass.declaredMethods
+                .filter { it.name == "BidirectionalBarFullWallpaperImage" }
+                .forEach { xposedModule.deoptimize(it) }
+        }
         xposedModule.hook(alphaMethod).intercept { chain ->
             val alpha = chain.args[1] as Float
-            if (DIAG && alpha == 0.5f) {
+            val remove = shouldRemoveQsBarTileAlpha(alpha)
+            if (DIAG && (alpha == 0.5f || alpha == 0.4f)) {
                 val n = seen.incrementAndGet()
                 if (n <= 6) {
                     val st = Throwable().stackTrace
                     android.util.Log.e(
                         "OneUIXDiag",
-                        "[$DIAG_MARKER] alpha 0.5f #$n caller=" + (st.getOrNull(1)?.className ?: "?") +
-                            " whitelisted=" + callerIsQsBarTile()
+                        "[$DIAG_MARKER] alpha $alpha #$n caller=" + (st.getOrNull(1)?.className ?: "?") +
+                            " whitelisted=" + remove
                     )
                 }
             }
-            if (alpha == 0.5f && callerIsQsBarTile()) {
+            if (remove) {
                 if (DIAG && hit.incrementAndGet() == 1) {
                     android.util.Log.e("OneUIXDiag", "[$DIAG_MARKER] alpha: FIRST HIT -> returned original Modifier")
                 }

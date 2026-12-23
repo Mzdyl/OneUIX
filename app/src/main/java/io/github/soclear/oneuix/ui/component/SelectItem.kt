@@ -42,7 +42,6 @@ fun SelectItem(
 
     Box(modifier = modifier) {
         ListItem(
-            headlineContent = { Text(title) },
             supportingContent = {
                 Column {
                     if (selectedLabel.isNotEmpty()) {
@@ -59,7 +58,9 @@ fun SelectItem(
                 .fillMaxWidth()
                 .semantics { stateDescription = selectedLabel }
                 .clickable(role = Role.Button) { expanded = true }
-        )
+        ) {
+            Text(title)
+        }
 
         DropdownMenu(
             expanded = expanded,
