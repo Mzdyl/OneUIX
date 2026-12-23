@@ -1036,8 +1036,48 @@ object QS {
         runCatching {
             val bdClass = classLoader.loadClass("com.android.systemui.samsung.quicksetting.ui.tiles.BidirectionalBarKt")
             bdClass.declaredMethods
-                .filter { it.name == "BidirectionalBarFullWallpaperImage" }
+                .filter {
+                    it.name == "BidirectionalBarFullWallpaperImage" ||
+                        it.name.startsWith("drawBidirectionalBarTrackProgressThumbContent")
+                }
                 .forEach { xposedModule.deoptimize(it) }
+            // 移除 One UI 9 BidirectionalBarKt 在有自定义背景图(drawable != null)分支
+            // 叠加的 15% 白色轨道底色 (0x26FFFFFF)，让亮度/音量条与普通磁贴色彩一致
+            val lambda5Class = classLoader.loadClass(
+                "com.android.systemui.samsung.quicksetting.ui.tiles.BidirectionalBarKt\$\$ExternalSyntheticLambda5"
+            )
+            val classIdField = lambda5Class.getDeclaredField("\$r8\$classId").apply { isAccessible = true }
+            val drawScopeClass = classLoader.loadClass("androidx.compose.ui.graphics.drawscope.DrawScope")
+            val drawRectDefaultMethod = drawScopeClass.declaredMethods.firstOrNull {
+                it.name == "drawRect-n-J9OG0\$default"
+            }
+            val lambda5Invoke = lambda5Class.declaredMethods.firstOrNull {
+                it.name == "invoke" && it.parameterTypes.size == 1
+            }
+            if (drawRectDefaultMethod != null && lambda5Invoke != null) {
+                val suppressTrackTint = ThreadLocal.withInitial { false }
+                xposedModule.hook(lambda5Invoke).intercept { chain ->
+                    val target = chain.thisObject
+                    val hasDrawable = target != null && runCatching { classIdField.getInt(target) == 1 }.getOrDefault(false)
+                    if (!hasDrawable) return@intercept chain.proceed()
+                    val prev = suppressTrackTint.get()
+                    suppressTrackTint.set(true)
+                    try {
+                        chain.proceed()
+                    } finally {
+                        suppressTrackTint.set(prev)
+                    }
+                }
+                xposedModule.hook(drawRectDefaultMethod).intercept { chain ->
+                    if (suppressTrackTint.get() == true) {
+                        val packedColor = chain.args.getOrNull(1) as? Long
+                        if (packedColor != null && (packedColor ushr 32) == 0x26ffffffL) {
+                            return@intercept null
+                        }
+                    }
+                    chain.proceed()
+                }
+            }
         }
         xposedModule.hook(alphaMethod).intercept { chain ->
             val alpha = chain.args[1] as Float
