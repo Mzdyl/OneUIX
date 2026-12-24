@@ -72,11 +72,19 @@ object StorageAgent {
         }
 
 
-        // 3. Hook GCloudSDKBaseAsync.getCountryCodeByDevice to return non-blacklisted country ("US")
+        // 3. Bypass country check (1.6.11+ GooglePhotosCountrySupport, fallback to legacy GCloudSDKBaseAsync)
         try {
-            val asyncClass = classLoader.loadClass("com.samsung.android.agent.storage.ui.sdk.GCloudSDKBaseAsync")
-            val getCountryMethod = asyncClass.getDeclaredMethod("getCountryCodeByDevice")
-            xposedModule.hook(getCountryMethod).intercept { "US" }
+            val countrySupportClass = runCatching {
+                classLoader.loadClass("com.samsung.android.agent.storage.cloudui.data.googlephotos.GooglePhotosCountrySupport")
+            }.getOrNull()
+            if (countrySupportClass != null) {
+                val isSupportedMethod = countrySupportClass.getDeclaredMethod("isSupportedCountry")
+                xposedModule.hook(isSupportedMethod).intercept { true }
+            } else {
+                val asyncClass = classLoader.loadClass("com.samsung.android.agent.storage.ui.sdk.GCloudSDKBaseAsync")
+                val getCountryMethod = asyncClass.getDeclaredMethod("getCountryCodeByDevice")
+                xposedModule.hook(getCountryMethod).intercept { "US" }
+            }
         } catch (t: Throwable) {
             xlog(t)
         }
@@ -174,12 +182,13 @@ object StorageAgent {
             val samsungAccountLinkClass = classLoader.loadClass(
                 "com.samsung.android.agent.storage.ui.account.SamsungAccountLink"
             )
-            val linkResultClass = classLoader.loadClass(
-                "com.samsung.android.agent.storage.ui.account.SamsungAccountLink\$LinkResult"
-            )
-            val linkStatusClass = classLoader.loadClass(
-                "com.samsung.android.agent.storage.ui.account.SamsungAccountLinkStatus"
-            )
+            val (linkResultClass, linkStatusClass) = runCatching {
+                classLoader.loadClass("com.samsung.android.agent.storage.cloudui.domain.model.AccountLinkResult") to
+                    classLoader.loadClass("com.samsung.android.agent.storage.cloudui.domain.model.AccountLinkStatus")
+            }.getOrElse {
+                classLoader.loadClass("com.samsung.android.agent.storage.ui.account.SamsungAccountLink\$LinkResult") to
+                    classLoader.loadClass("com.samsung.android.agent.storage.ui.account.SamsungAccountLinkStatus")
+            }
             val successLink = linkStatusClass.getDeclaredField("SUCCESS_LINK").get(null)
             val successWithLink = linkStatusClass.getDeclaredField("SUCCESS_WITH_LINK").get(null)
             val linkResultConstructor = linkResultClass.getDeclaredConstructor(linkStatusClass, String::class.java, String::class.java).apply {
@@ -238,6 +247,25 @@ object StorageAgent {
                         }
                     }
                 }
+        } catch (t: Throwable) {
+            xlog(t)
+        }
+
+        // Suppress MediaSync SDK falsely reporting coroutine CancellationException as system_app_crash
+        try {
+            val dropBoxClass = android.os.DropBoxManager::class.java
+            val addTextMethod = dropBoxClass.getDeclaredMethod("addText", String::class.java, String::class.java)
+            xposedModule.hook(addTextMethod).intercept { chain ->
+                val tag = chain.args.getOrNull(0) as? String
+                val data = chain.args.getOrNull(1) as? String
+                if (tag == "system_app_crash" && data != null &&
+                    (data.contains("was cancelled; job=") || data.contains("CancellationException"))
+                ) {
+                    null
+                } else {
+                    chain.proceed()
+                }
+            }
         } catch (t: Throwable) {
             xlog(t)
         }
