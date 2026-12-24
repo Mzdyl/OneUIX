@@ -54,7 +54,7 @@ object StorageAgent {
             xlog(t)
         }
 
-        // 2. Hook SystemProperties to enable GSDK useragent spoofing and logcat debug dynamically
+        // 2. Hook SystemProperties to enable GSDK useragent spoofing dynamically
         try {
             val sysPropClass = classLoader.loadClass("android.os.SystemProperties")
             sysPropClass.declaredMethods.filter { it.name == "get" }.forEach { method ->
@@ -62,7 +62,6 @@ object StorageAgent {
                     val key = chain.args.firstOrNull() as? String
                     when (key) {
                         "gsdktest.spoofuseragent" -> "true"
-                        "gsdk.log_to_logcat" -> "true"
                         else -> chain.proceed()
                     }
                 }
